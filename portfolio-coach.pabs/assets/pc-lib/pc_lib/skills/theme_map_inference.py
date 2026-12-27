@@ -53,13 +53,25 @@ def run(args: SkillArgs) -> SkillResult:
     metrics["assignmentCount"] = len(theme_map)
     metrics["periodEndSnapshot"] = snap
     met_path = write_metrics(out / "Metrics.csv", metrics)
+    cov_pct = metrics.get("inferenceCoveragePct")
+    unassigned = metrics.get("unassignedWeightPct")
+    cov_display = "n/a" if cov_pct is None else f"{cov_pct}%"
+    unassigned_display = "n/a" if unassigned is None else f"{unassigned}%"
+    basis = metrics.get("inferenceCoverageBasis") or "market_value"
+    zero_mv_note = ""
+    if metrics.get("zeroMarketValue"):
+        zero_mv_note = (
+            f" **Zero-MV warning:** {metrics.get('warning') or 'total market value is 0'}. "
+            f"Coverage basis: {basis}."
+        )
     frag = write_fragments(
         out / "ReportSectionFragments.json",
         {
             "theme_inference": (
                 f"Inferred {len(registry)} themes for {len(theme_map)} symbols; "
-                f"coverage {metrics['inferenceCoveragePct']}% MV; "
-                f"unassigned {metrics['unassignedWeightPct']}%."
+                f"coverage {cov_display} ({basis}); "
+                f"unassigned {unassigned_display}."
+                f"{zero_mv_note}"
             )
         },
     )

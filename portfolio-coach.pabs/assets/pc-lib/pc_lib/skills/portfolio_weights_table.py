@@ -48,8 +48,9 @@ def run(args: SkillArgs) -> SkillResult:
 
     start_mv = {r["Symbol"]: float(r.get("PeriodStartMV") or 0) for r in sym_weights}
     end_mv = {r["Symbol"]: float(r.get("PeriodEndMV") or 0) for r in sym_weights}
-    start_total = sum(start_mv.values()) or 1
-    end_total = sum(end_mv.values()) or 1
+    start_total = sum(start_mv.values())
+    end_total = sum(end_mv.values())
+    zero_mv = bool((start_mv or end_mv) and start_total == 0 and end_total == 0)
     rows = weights_table(start_mv, end_mv, bucket_fn, start_total, end_total)
     for row in rows:
         row["PeriodStartWeightSource"] = "observed_snapshot"
@@ -88,10 +89,21 @@ def run(args: SkillArgs) -> SkillResult:
             )
         },
     )
+    messages = [f"Wrote {lens} exposure weights table"]
+    if zero_mv:
+        messages.append(
+            "Fail-closed: positions/symbols exist yet total MarketValue is 0; "
+            "weight percents are undefined and must not be treated as 100% coverage."
+        )
     return SkillResult(
         skill="portfolio-weights-table",
         status="ok",
         artifacts=[str(path), str(frag)],
-        metrics={"rollupLens": lens, "rowCount": len(rows)},
-        messages=[f"Wrote {lens} exposure weights table"],
+        metrics={
+            "rollupLens": lens,
+            "rowCount": len(rows),
+            "zeroMarketValue": zero_mv,
+            "validationPass": not zero_mv,
+        },
+        messages=messages,
     )

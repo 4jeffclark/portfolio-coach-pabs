@@ -85,7 +85,7 @@ def infer_theme_registry(
     holdings_by_sym = {(r.get("Symbol") or "").upper(): r for r in holdings if r.get("Symbol")}
     symbols = sorted(set(holdings_by_sym) | set(knowledge_by_sym))
     mv = symbol_mv or {}
-    total_mv = sum(mv.values()) or 1.0
+    total_mv = sum(mv.values())
 
     theme_map: list[dict[str, str]] = []
     inference_log: list[dict[str, str]] = []
@@ -122,7 +122,9 @@ def infer_theme_registry(
                 "RuleId": rule_id,
                 "MappingConfidence": conf,
                 "PeriodEndMV": f"{mv.get(sym, 0):.2f}",
-                "PeriodEndWeightPct": f"{(mv.get(sym, 0) / total_mv * 100):.2f}" if mv.get(sym) else "0.00",
+                "PeriodEndWeightPct": (
+                    f"{(mv.get(sym, 0) / total_mv * 100):.2f}" if total_mv and mv.get(sym) else "0.00"
+                ),
             }
         )
         theme_mv[tid] += mv.get(sym, 0)
@@ -136,7 +138,7 @@ def infer_theme_registry(
 
     theme_coverage: list[dict[str, str]] = []
     for tid in sorted(theme_mv, key=lambda t: theme_mv[t], reverse=True):
-        weight = theme_mv[tid] / total_mv * 100 if total_mv else 0
+        weight = (theme_mv[tid] / total_mv * 100) if total_mv else 0
         meta = seed.get(tid, {"label": tid})
         theme_coverage.append(
             {
@@ -255,6 +257,47 @@ def infer_thesis_registry(
 
 
 def theme_inference_metrics(theme_coverage: list[dict[str, str]]) -> dict[str, Any]:
+    """Coverage metrics. Weight-based percents are undefined when total MV is $0.
+
+    When period-end MV sums to 0, do not report unassignedWeightPct=0 /
+    inferenceCoveragePct=100 (that silently suppresses the >25% unassigned
+    banner). Fall back to symbol-count coverage and set zeroMarketValue.
+    """
+    total_mv = sum(float(r.get("PeriodEndMV") or 0) for r in theme_coverage)
+    unassigned_ids = {"THEME_UNASSIGNED", "THEME_OTHER"}
+    if total_mv <= 0:
+        total_syms = sum(int(float(r.get("SymbolCount") or 0)) for r in theme_coverage)
+        unassigned_syms = sum(
+            int(float(r.get("SymbolCount") or 0))
+            for r in theme_coverage
+            if r.get("ThemeId") in unassigned_ids
+        )
+        if total_syms <= 0:
+            return {
+                "themeCount": len(theme_coverage),
+                "unassignedWeightPct": None,
+                "inferenceCoveragePct": None,
+                "unassignedSymbolPct": None,
+                "inferenceCoverageBasis": "undefined",
+                "zeroMarketValue": True,
+                "status": "error",
+                "warning": "total market value is 0 and no symbols are present; weight-based coverage is undefined",
+            }
+        unassigned_pct = round(unassigned_syms / total_syms * 100, 2)
+        assigned_pct = round(100.0 - unassigned_pct, 2)
+        return {
+            "themeCount": len(theme_coverage),
+            "unassignedWeightPct": unassigned_pct,
+            "inferenceCoveragePct": assigned_pct,
+            "unassignedSymbolPct": unassigned_pct,
+            "inferenceCoverageBasis": "symbol_count",
+            "zeroMarketValue": True,
+            "status": "warning",
+            "warning": (
+                "total market value is 0; reporting symbol-count coverage instead of "
+                "weight-based coverage so the unassigned banner cannot be silently suppressed"
+            ),
+        }
     weights = {r["ThemeId"]: float(r.get("WeightPct") or 0) for r in theme_coverage}
     unassigned = weights.get("THEME_UNASSIGNED", 0) + weights.get("THEME_OTHER", 0)
     assigned = 100.0 - unassigned
@@ -262,4 +305,9 @@ def theme_inference_metrics(theme_coverage: list[dict[str, str]]) -> dict[str, A
         "themeCount": len(theme_coverage),
         "unassignedWeightPct": round(unassigned, 2),
         "inferenceCoveragePct": round(assigned, 2),
+        "unassignedSymbolPct": None,
+        "inferenceCoverageBasis": "market_value",
+        "zeroMarketValue": False,
+        "status": "ok",
+        "warning": "",
     }

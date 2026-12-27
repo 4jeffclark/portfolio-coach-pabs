@@ -8,16 +8,28 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from pc_lib.analytics import total_market_value
 from pc_lib.canonical import (
     ORDER_DEDUP_KEYS,
+    POSITION_LOT_LEVEL_FIELDS,
+    ROW_TYPE_LOT_DETAIL,
+    ROW_TYPE_POSITION_SUMMARY,
     ResolvedLayout,
+    ensure_account_id,
     is_lot_detail_position_raw,
     is_position_summary_row,
-    read_csv,
+    is_valid_ticker_symbol,
     write_csv,
 )
 from pc_lib.derived_cash import rebuild_derived_cash_tables
-from pc_lib.etrade_ingest import RAW_SUBFOLDERS, full_file_sha256, masked_account_from_label, parse_export_title
+from pc_lib.etrade_ingest import (
+    RAW_SUBFOLDERS,
+    full_file_sha256,
+    masked_account_from_label,
+    parse_export_title,
+    parse_generated_at,
+)
+from pc_lib.validation import parse_reported_total
 
 
 def _read_raw_rows(path: Path) -> tuple[str, list[list[str]]]:
@@ -381,15 +393,393 @@ def _merge_history(rows: list[dict[str, str]]) -> list[dict[str, str]]:
     return list(keyed.values())
 
 
-def _parse_portfolio_file(path: Path, source_hash: str, stored_path: str) -> list[dict[str, str]]:
-    title, rows = _read_raw_rows(path)
-    if len(rows) < 2:
-        return []
+_SKIP_HOLDING_SYMBOLS = frozenset(
+    {
+        "CASH",
+        "TOTAL",
+        "TOTALS",
+        "MARGIN DEBIT",
+        "MARGIN CREDIT",
+        "PORTFOLIO ANALYSIS",
+        "ACCOUNT",
+        "--",
+    }
+)
+_DATE_CELL_RE = re.compile(r"^\d{1,2}/\d{1,2}/\d{2,4}$")
+_CASH_ON_DEPOSIT_RE = re.compile(r"Cash on Deposit:\s*\$?\s*([0-9,.\-()]+)", re.I)
+
+
+def _cell(row: list[str], idx: dict[str, int], *names: str) -> str:
+    for name in names:
+        i = idx.get(name)
+        if i is None:
+            i = idx.get(name.lower())
+        if i is not None and i < len(row):
+            return (row[i] or "").strip()
+    return ""
+
+
+def _header_idx(row: list[str]) -> dict[str, int]:
+    idx: dict[str, int] = {}
+    for i, name in enumerate(row):
+        key = (name or "").strip().strip('"')
+        if not key:
+            continue
+        idx[key] = i
+        idx[key.lower()] = i
+    return idx
+
+
+def _is_holdings_header(row: list[str]) -> bool:
+    cells = [(c or "").strip().lower() for c in row]
+    if not cells or cells[0] != "symbol":
+        return False
+    joined = " ".join(cells)
+    return "last price" in joined and "value" in joined
+
+
+def _is_account_summary_header(row: list[str]) -> bool:
+    cells = [(c or "").strip().lower() for c in row]
+    if not cells or cells[0] != "account":
+        return False
+    joined = " ".join(cells)
+    return "net account value" in joined or "account value" in joined or "cash purchasing power" in joined
+
+
+def _is_view_summary_all_positions(title: str, rows: list[list[str]]) -> bool:
+    title_l = (title or "").strip().lower()
+    if title_l == "account summary" or "view summary" in title_l:
+        return True
+    for row in rows[:25]:
+        joined = ",".join(row).lower()
+        if "view summary" in joined or "all positions" in joined:
+            return True
+        if _is_holdings_header(row):
+            return True
+    return False
+
+
+def _asof_from_rows(title: str, rows: list[list[str]]) -> tuple[str, str]:
     exported_at, tz = parse_export_title(title)
+    if exported_at:
+        return exported_at, tz
+    for row in reversed(rows):
+        text = ",".join(row)
+        generated, gen_tz = parse_generated_at(text)
+        if generated:
+            return generated, gen_tz or tz
+    return exported_at, tz
+
+
+def _qty_display(qty: str) -> str:
+    raw = (qty or "").replace(",", "").strip()
+    try:
+        val = float(raw)
+        if val == int(val):
+            return str(int(val))
+        return raw
+    except ValueError:
+        return qty or ""
+
+
+def _is_lot_subrow_symbol(symbol: str) -> bool:
+    s = (symbol or "").strip()
+    if not s:
+        return True
+    if _DATE_CELL_RE.match(s):
+        return True
+    if re.match(r"^\d+(\.\d+)?$", s):
+        return True
+    return False
+
+
+def _position_row(
+    *,
+    source_hash: str,
+    stored_path: str,
+    exported_at: str,
+    tz: str,
+    account_id: str,
+    masked: str,
+    label: str,
+    position_raw: str,
+    row_type: str,
+    symbol: str,
+    quantity: str,
+    lot_count: str = "",
+    date_acquired: str = "",
+    term: str = "",
+    cost_basis: str = "",
+    ul_price: str = "",
+    ul_change: str = "",
+    mark: str = "",
+    mark_change: str = "",
+    net_cost_basis: str = "",
+    todays_net_gain: str = "",
+    open_net_gain: str = "",
+    market_value: str = "",
+    bid: str = "",
+    ask: str = "",
+    earnings_date: str = "",
+) -> dict[str, str]:
+    row = {
+        "SourceHash": source_hash,
+        "RawStoredPath": stored_path,
+        "AsOfLocal": exported_at,
+        "AsOfTimeZone": tz,
+        "AccountId": account_id,
+        "MaskedAccount": masked,
+        "AccountLabel": label,
+        "PositionRaw": position_raw,
+        "RowType": row_type,
+        "Symbol": symbol,
+        "Quantity": quantity,
+        "LotCount": lot_count,
+        "DateAcquired": date_acquired,
+        "Term": term,
+        "CostBasis": cost_basis,
+        "ULPrice": ul_price,
+        "ULChange": ul_change,
+        "Mark": mark,
+        "MarkChange": mark_change,
+        "NetCostBasis": net_cost_basis,
+        "TodaysNetGain": todays_net_gain,
+        "OpenNetGain": open_net_gain,
+        "MarketValue": market_value,
+        "Bid": bid,
+        "Ask": ask,
+        "EarningsDate": earnings_date,
+    }
+    return ensure_account_id(row)
+
+
+def _parse_view_summary_all_positions(
+    title: str,
+    rows: list[list[str]],
+    source_hash: str,
+    stored_path: str,
+) -> dict[str, Any]:
+    exported_at, tz = _asof_from_rows(title, rows)
+    accounts: list[dict[str, str]] = []
+    cash: list[dict[str, str]] = []
+    positions: list[dict[str, str]] = []
+    reported_total: float | None = None
+    current_label = ""
+    current_masked = ""
+    current_account_id = ""
+    parent_symbol = ""
+    holdings_idx: dict[str, int] | None = None
+    account_idx: dict[str, int] | None = None
+
+    for row in rows:
+        if not row or not any((c or "").strip() for c in row):
+            continue
+        first = (row[0] or "").strip()
+        joined = ",".join(row)
+
+        generated, gen_tz = parse_generated_at(joined)
+        if generated:
+            if not exported_at:
+                exported_at, tz = generated, gen_tz or tz
+            continue
+
+        if _is_account_summary_header(row):
+            account_idx = _header_idx(row)
+            holdings_idx = None
+            continue
+        if first.lower() == "view summary - all positions" or first.lower().startswith("view summary"):
+            account_idx = None
+            continue
+        if first.lower().startswith("filters applied"):
+            continue
+        if _is_holdings_header(row):
+            holdings_idx = _header_idx(row)
+            account_idx = None
+            continue
+
+        if account_idx is not None and first.lower() not in {"account", "view summary - all positions"}:
+            label = _cell(row, account_idx, "Account")
+            if not label or label.lower() in {"account", "all accounts"}:
+                continue
+            current_label = label
+            current_masked = masked_account_from_label(label)
+            current_account_id = ""
+            acct = ensure_account_id(
+                {
+                    "AccountId": current_account_id,
+                    "MaskedAccount": current_masked,
+                    "AccountLabel": label,
+                    "AccountType": _cell(row, account_idx, "Account Type") or "--",
+                    "FirstName": "",
+                    "LastName": "",
+                    "SourceExportType": "portfolio_view_summary",
+                    "SourceHash": source_hash,
+                    "AsOfLocal": exported_at,
+                    "AsOfTimeZone": tz,
+                }
+            )
+            current_account_id = acct.get("AccountId", "")
+            accounts.append(acct)
+            for concept, col in (
+                ("CashAvailToWithdraw", "Available For Withdrawal"),
+                ("CashBuyingPower", "Cash Purchasing Power"),
+            ):
+                val = _cell(row, account_idx, col)
+                if val and val not in {"--", ""}:
+                    cash.append(
+                        ensure_account_id(
+                            {
+                                "AsOfLocal": exported_at,
+                                "AsOfTimeZone": tz,
+                                "AccountId": current_account_id,
+                                "MaskedAccount": current_masked,
+                                "AccountLabel": label,
+                                "CashConcept": concept,
+                                "Amount": val.replace("$", "").replace(",", ""),
+                                "SourceExportType": "portfolio_view_summary",
+                                "SourceHash": source_hash,
+                                "RawStoredPath": stored_path,
+                            }
+                        )
+                    )
+            continue
+
+        if holdings_idx is None:
+            continue
+
+        symbol = _cell(row, holdings_idx, "Symbol")
+        last_price = _cell(row, holdings_idx, "Last Price $", "Last Price")
+        qty = _cell(row, holdings_idx, "Quantity", "Qty", "Qty #")
+        price_paid = _cell(row, holdings_idx, "Price Paid $", "Price Paid")
+        days_gain = _cell(row, holdings_idx, "Day's Gain $", "Days Gain $", "Day's Gain")
+        total_gain = _cell(row, holdings_idx, "Total Gain $", "Total Gain")
+        value = _cell(row, holdings_idx, "Value $", "Value")
+        change = _cell(row, holdings_idx, "Change $", "Change")
+        change_pct = _cell(row, holdings_idx, "Change %")
+
+        sym_u = symbol.strip().upper()
+        if sym_u == "CASH":
+            if value and value not in {"--"}:
+                cash.append(
+                    ensure_account_id(
+                        {
+                            "AsOfLocal": exported_at,
+                            "AsOfTimeZone": tz,
+                            "AccountId": current_account_id,
+                            "MaskedAccount": current_masked,
+                            "AccountLabel": current_label,
+                            "CashConcept": "PortfolioCashOnDeposit",
+                            "Amount": value.replace("$", "").replace(",", ""),
+                            "SourceExportType": "portfolio_view_summary",
+                            "SourceHash": source_hash,
+                            "RawStoredPath": stored_path,
+                        }
+                    )
+                )
+            continue
+        if sym_u in {"TOTAL", "TOTALS"}:
+            reported_total = parse_reported_total(value)
+            continue
+        if sym_u in _SKIP_HOLDING_SYMBOLS:
+            continue
+        if first.lower().startswith("security type"):
+            continue
+
+        if _is_lot_subrow_symbol(symbol) and parent_symbol:
+            date_acquired = symbol if _DATE_CELL_RE.match(symbol.strip()) else ""
+            if not date_acquired and _DATE_CELL_RE.match(last_price):
+                date_acquired = last_price
+                last_price = ""
+            lot_qty = qty if qty else (symbol if re.match(r"^\d+(\.\d+)?$", symbol.strip()) else "")
+            positions.append(
+                _position_row(
+                    source_hash=source_hash,
+                    stored_path=stored_path,
+                    exported_at=exported_at,
+                    tz=tz,
+                    account_id=current_account_id,
+                    masked=current_masked,
+                    label=current_label,
+                    position_raw=f"{lot_qty}  {date_acquired}".strip(),
+                    row_type=ROW_TYPE_LOT_DETAIL,
+                    symbol=parent_symbol,
+                    quantity=lot_qty,
+                    date_acquired=date_acquired,
+                    cost_basis=price_paid,
+                    mark=last_price,
+                    ul_price=last_price,
+                    ul_change=change,
+                    mark_change=change_pct,
+                    todays_net_gain=days_gain,
+                    open_net_gain=total_gain,
+                    market_value=value,
+                )
+            )
+            continue
+
+        if not is_valid_ticker_symbol(sym_u):
+            continue
+
+        parent_symbol = sym_u
+        qty_disp = _qty_display(qty)
+        position_raw = f"{parent_symbol} +{qty_disp} Shares" if qty_disp else f"{parent_symbol} Shares"
+        positions.append(
+            _position_row(
+                source_hash=source_hash,
+                stored_path=stored_path,
+                exported_at=exported_at,
+                tz=tz,
+                account_id=current_account_id,
+                masked=current_masked,
+                label=current_label,
+                position_raw=position_raw,
+                row_type=ROW_TYPE_POSITION_SUMMARY,
+                symbol=parent_symbol,
+                quantity=qty,
+                cost_basis=price_paid,
+                mark=last_price,
+                ul_price=last_price,
+                ul_change=change,
+                mark_change=change_pct,
+                todays_net_gain=days_gain,
+                open_net_gain=total_gain,
+                market_value=value,
+            )
+        )
+
+    return {
+        "positions": positions,
+        "accounts": accounts,
+        "cash": cash,
+        "reportedTotalMarketValue": reported_total,
+        "asOfLocal": exported_at,
+        "asOfTimeZone": tz,
+    }
+
+
+def _parse_legacy_portfolio(
+    title: str,
+    rows: list[list[str]],
+    source_hash: str,
+    stored_path: str,
+) -> dict[str, Any]:
+    exported_at, tz = _asof_from_rows(title, rows)
     out: list[dict[str, str]] = []
+    cash: list[dict[str, str]] = []
+    accounts: list[dict[str, str]] = []
     current_account_id = _account_id_from_portfolio_title(title)
     current_masked = ""
     current_label = ""
+    current_symbol = ""
+    if len(rows) < 2:
+        return {
+            "positions": [],
+            "accounts": [],
+            "cash": [],
+            "reportedTotalMarketValue": None,
+            "asOfLocal": exported_at,
+            "asOfTimeZone": tz,
+        }
     for row in rows[1:]:
         if not row:
             continue
@@ -397,9 +787,62 @@ def _parse_portfolio_file(path: Path, source_hash: str, stored_path: str) -> lis
         position_raw = raw_position.strip()
         if not position_raw:
             continue
+        cash_m = _CASH_ON_DEPOSIT_RE.search(position_raw)
+        if cash_m:
+            cash.append(
+                ensure_account_id(
+                    {
+                        "AsOfLocal": exported_at,
+                        "AsOfTimeZone": tz,
+                        "AccountId": current_account_id,
+                        "MaskedAccount": current_masked,
+                        "AccountLabel": current_label,
+                        "CashConcept": "PortfolioCashOnDeposit",
+                        "Amount": cash_m.group(1).replace(",", ""),
+                        "SourceExportType": "portfolio_lot_level",
+                        "SourceHash": source_hash,
+                        "RawStoredPath": stored_path,
+                    }
+                )
+            )
+            continue
         if raw_position.startswith("    ") or raw_position.startswith("\t"):
             stripped = position_raw.strip()
             if is_lot_detail_position_raw(stripped):
+                qty = row[1].strip() if len(row) > 1 else stripped.split()[0]
+                date_acquired = row[2].strip() if len(row) > 2 else ""
+                dm = re.search(r"(\d{2}/\d{2}/\d{4})", stripped)
+                if dm and not date_acquired:
+                    date_acquired = dm.group(1)
+                out.append(
+                    _position_row(
+                        source_hash=source_hash,
+                        stored_path=stored_path,
+                        exported_at=exported_at,
+                        tz=tz,
+                        account_id=current_account_id,
+                        masked=current_masked,
+                        label=current_label,
+                        position_raw=stripped,
+                        row_type=ROW_TYPE_LOT_DETAIL,
+                        symbol=current_symbol,
+                        quantity=qty,
+                        date_acquired=date_acquired,
+                        term=row[3].strip() if len(row) > 3 else "",
+                        cost_basis=row[4].strip() if len(row) > 4 else "",
+                        ul_price=row[5].strip() if len(row) > 5 else "",
+                        ul_change=row[6].strip() if len(row) > 6 else "",
+                        mark=row[7].strip() if len(row) > 7 else "",
+                        mark_change=row[8].strip() if len(row) > 8 else "",
+                        net_cost_basis=row[9].strip() if len(row) > 9 else "",
+                        todays_net_gain=row[10].strip() if len(row) > 10 else "",
+                        open_net_gain=row[11].strip() if len(row) > 11 else "",
+                        market_value=row[12].strip() if len(row) > 12 else "",
+                        bid=row[13].strip() if len(row) > 13 else "",
+                        ask=row[14].strip() if len(row) > 14 else "",
+                        earnings_date=row[15].strip() if len(row) > 15 else "",
+                    )
+                )
                 continue
             if not is_position_summary_row({"PositionRaw": stripped}):
                 continue
@@ -407,42 +850,83 @@ def _parse_portfolio_file(path: Path, source_hash: str, stored_path: str) -> lis
             sm = re.match(r"^([A-Z0-9._-]+)\s+\+", stripped)
             if sm:
                 sym = sm.group(1).upper()
+            current_symbol = sym
             qty = row[1].strip() if len(row) > 1 else ""
+            lot_m = re.search(r"\((\d+) lot", position_raw)
             out.append(
-                {
-                    "SourceHash": source_hash,
-                    "RawStoredPath": stored_path,
-                    "AsOfLocal": exported_at,
-                    "AsOfTimeZone": tz,
-                    "AccountId": current_account_id,
-                    "MaskedAccount": current_masked,
-                    "AccountLabel": current_label,
-                    "PositionRaw": position_raw.strip(),
-                    "Symbol": sym,
-                    "Quantity": qty,
-                    "LotCount": re.search(r"\((\d+) lot", position_raw).group(1) if re.search(r"\((\d+) lot", position_raw) else "",
-                    "DateAcquired": row[2].strip() if len(row) > 2 else "",
-                    "Term": row[3].strip() if len(row) > 3 else "",
-                    "CostBasis": row[4].strip() if len(row) > 4 else "",
-                    "ULPrice": row[5].strip() if len(row) > 5 else "",
-                    "ULChange": row[6].strip() if len(row) > 6 else "",
-                    "Mark": row[7].strip() if len(row) > 7 else "",
-                    "MarkChange": row[8].strip() if len(row) > 8 else "",
-                    "NetCostBasis": row[9].strip() if len(row) > 9 else "",
-                    "TodaysNetGain": row[10].strip() if len(row) > 10 else "",
-                    "OpenNetGain": row[11].strip() if len(row) > 11 else "",
-                    "MarketValue": row[12].strip() if len(row) > 12 else "",
-                    "Bid": row[13].strip() if len(row) > 13 else "",
-                    "Ask": row[14].strip() if len(row) > 14 else "",
-                    "EarningsDate": row[15].strip() if len(row) > 15 else "",
-                }
+                _position_row(
+                    source_hash=source_hash,
+                    stored_path=stored_path,
+                    exported_at=exported_at,
+                    tz=tz,
+                    account_id=current_account_id,
+                    masked=current_masked,
+                    label=current_label,
+                    position_raw=stripped,
+                    row_type=ROW_TYPE_POSITION_SUMMARY,
+                    symbol=sym,
+                    quantity=qty,
+                    lot_count=lot_m.group(1) if lot_m else "",
+                    date_acquired=row[2].strip() if len(row) > 2 else "",
+                    term=row[3].strip() if len(row) > 3 else "",
+                    cost_basis=row[4].strip() if len(row) > 4 else "",
+                    ul_price=row[5].strip() if len(row) > 5 else "",
+                    ul_change=row[6].strip() if len(row) > 6 else "",
+                    mark=row[7].strip() if len(row) > 7 else "",
+                    mark_change=row[8].strip() if len(row) > 8 else "",
+                    net_cost_basis=row[9].strip() if len(row) > 9 else "",
+                    todays_net_gain=row[10].strip() if len(row) > 10 else "",
+                    open_net_gain=row[11].strip() if len(row) > 11 else "",
+                    market_value=row[12].strip() if len(row) > 12 else "",
+                    bid=row[13].strip() if len(row) > 13 else "",
+                    ask=row[14].strip() if len(row) > 14 else "",
+                    earnings_date=row[15].strip() if len(row) > 15 else "",
+                )
             )
             continue
         if "Shares" not in position_raw and "Share" not in position_raw:
             current_label = position_raw
             current_masked = masked_account_from_label(position_raw)
-            current_account_id = ""
-    return out
+            if not current_account_id:
+                current_account_id = ""
+            if current_label and current_label.upper() not in _SKIP_HOLDING_SYMBOLS:
+                acct = ensure_account_id(
+                    {
+                        "AccountId": current_account_id,
+                        "MaskedAccount": current_masked,
+                        "AccountLabel": current_label,
+                        "AccountType": "--",
+                        "FirstName": "",
+                        "LastName": "",
+                        "SourceExportType": "portfolio_lot_level",
+                        "SourceHash": source_hash,
+                        "AsOfLocal": exported_at,
+                        "AsOfTimeZone": tz,
+                    }
+                )
+                current_account_id = acct.get("AccountId", "") or current_account_id
+                if acct.get("AccountLabel"):
+                    accounts.append(acct)
+    return {
+        "positions": out,
+        "accounts": accounts,
+        "cash": cash,
+        "reportedTotalMarketValue": None,
+        "asOfLocal": exported_at,
+        "asOfTimeZone": tz,
+    }
+
+
+def parse_portfolio_export(path: Path, source_hash: str, stored_path: str) -> dict[str, Any]:
+    """Parse a portfolio/positions export (legacy lot-level or View Summary - All Positions)."""
+    title, rows = _read_raw_rows(path)
+    if _is_view_summary_all_positions(title, rows):
+        return _parse_view_summary_all_positions(title, rows, source_hash, stored_path)
+    return _parse_legacy_portfolio(title, rows, source_hash, stored_path)
+
+
+def _parse_portfolio_file(path: Path, source_hash: str, stored_path: str) -> list[dict[str, str]]:
+    return parse_portfolio_export(path, source_hash, stored_path)["positions"]
 
 
 def _stored_path_for_file(layout: ResolvedLayout, subfolder: str, filename: str) -> str:
@@ -469,6 +953,9 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
     all_cash: list[dict[str, str]] = []
     all_positions: list[dict[str, str]] = []
     manifest_rows: list[dict[str, str]] = []
+    zero_row_raw_paths: list[str] = []
+    reported_totals: list[tuple[str, float, float]] = []
+    validation_issues: list[str] = []
 
     for sub in RAW_SUBFOLDERS:
         folder = layout.raw_etrade / sub
@@ -485,6 +972,7 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
             row_count = ""
             min_date = ""
             max_date = ""
+            portfolio_parsed: dict[str, Any] | None = None
 
             if sub == "orders":
                 parsed = _parse_orders_file(path, source_hash, stored)
@@ -499,16 +987,42 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
             elif sub == "balances":
                 accounts, balances, cash = _parse_balances_file(path, source_hash, stored)
                 for acct in accounts:
+                    ensure_account_id(acct)
                     key = acct.get("AccountId") or acct.get("AccountLabel", path.name)
                     all_accounts[key] = acct
+                for row in balances:
+                    ensure_account_id(row)
+                for row in cash:
+                    ensure_account_id(row)
                 all_balances.extend(balances)
                 all_cash.extend(cash)
                 row_count = str(len(balances))
             elif sub == "portfolio_lot_level":
-                parsed = _parse_portfolio_file(path, source_hash, stored)
-                all_positions.extend(parsed)
-                row_count = str(len(parsed))
-                min_date, max_date = _date_range(parsed, "AsOfLocal")
+                portfolio_parsed = parse_portfolio_export(path, source_hash, stored)
+                pos_rows = portfolio_parsed["positions"]
+                all_positions.extend(pos_rows)
+                for acct in portfolio_parsed["accounts"]:
+                    ensure_account_id(acct)
+                    key = acct.get("AccountId") or acct.get("MaskedAccount") or acct.get("AccountLabel", path.name)
+                    all_accounts[key] = acct
+                for row in portfolio_parsed["cash"]:
+                    ensure_account_id(row)
+                all_cash.extend(portfolio_parsed["cash"])
+                row_count = str(len(pos_rows))
+                min_date, max_date = _date_range(pos_rows, "AsOfLocal")
+                if portfolio_parsed.get("asOfLocal") and not min_date:
+                    min_date = portfolio_parsed["asOfLocal"][:10]
+                    max_date = min_date
+                computed_mv = total_market_value(pos_rows)
+                reported = portfolio_parsed.get("reportedTotalMarketValue")
+                if reported is not None:
+                    reported_totals.append((stored, computed_mv, float(reported)))
+
+            if row_count == "0":
+                zero_row_raw_paths.append(stored)
+            if not exported_at and portfolio_parsed:
+                exported_at = portfolio_parsed.get("asOfLocal") or exported_at
+                tz = portfolio_parsed.get("asOfTimeZone") or tz
 
             manifest_rows.append(
                 {
@@ -599,6 +1113,13 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
                 if acct:
                     row["AccountLabel"] = row.get("AccountLabel") or acct.get("AccountLabel", "")
                     row["MaskedAccount"] = row.get("MaskedAccount") or acct.get("MaskedAccount", "")
+        ensure_account_id(row)
+    for row in all_balances:
+        ensure_account_id(row)
+    for row in all_cash:
+        ensure_account_id(row)
+    for acct in all_accounts.values():
+        ensure_account_id(acct)
 
     write_csv(
         canon / "orders.csv",
@@ -630,12 +1151,15 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
     )
     write_csv(
         canon / "cash.csv",
-        list(all_cash[0].keys()) if all_cash else [],
+        list(all_cash[0].keys()) if all_cash else [
+            "AsOfLocal", "AsOfTimeZone", "AccountId", "MaskedAccount", "AccountLabel",
+            "CashConcept", "Amount", "SourceExportType", "SourceHash", "RawStoredPath",
+        ],
         all_cash,
     )
     write_csv(
         canon / "positions_lot_level.csv",
-        list(all_positions[0].keys()) if all_positions else [],
+        POSITION_LOT_LEVEL_FIELDS,
         all_positions,
     )
     write_csv(
@@ -657,5 +1181,8 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
         "balanceRows": len(all_balances),
         "positionRows": len(all_positions),
         "manifestRows": len(manifest_rows),
+        "zeroRowRawPaths": zero_row_raw_paths,
+        "reportedTotals": reported_totals,
+        "validationIssues": validation_issues,
         **derived_stats,
     }

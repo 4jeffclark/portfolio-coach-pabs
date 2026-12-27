@@ -10,7 +10,7 @@ Defines what persists as reusable portfolio knowledge, what remains execution-lo
 | --- | --- | --- |
 | 1 — Immutable source | `{userDatastore}/data/raw/` | Append-only broker exports |
 | 2 — Rebuildable canonical | `{userDatastore}/data/canonical/` | Deterministic factual transforms |
-| 3 — Persistent knowledge | `{userDatastore}/knowledge/` | User-confirmed semantic state |
+| 3 — Persistent knowledge | `{userDatastore}/data/knowledge/` | User-confirmed semantic state |
 | 4 — Execution-local reports | `{userDatastore}/reports/` | Per-run immutable artifacts |
 
 Legacy layouts use root `canonical/`, `raw/etrade/`, and `knowledge/` without the `data/` prefix. `pc-lib` resolves paths per [`user-datastore-layout.md`](user-datastore-layout.md).
@@ -19,13 +19,13 @@ Legacy layouts use root `canonical/`, `raw/etrade/`, and `knowledge/` without th
 
 > Should future executions inherit this as current or historical portfolio understanding?
 
-If yes → promote to `{userDatastore}/knowledge/`. If no → keep in the report folder.
+If yes → promote to `{userDatastore}/data/knowledge/`. If no → keep in the report folder.
 
 ## Knowledge layout
 
 ```text
 {userDatastore}/
-  knowledge/                    # or data/knowledge/ (standard)
+  data/knowledge/               # standard; legacy: knowledge/ at datastore root
     holdings/
     themes/
     theses/
@@ -87,4 +87,4 @@ Full schemas for `policies/`, `market/`, `reports/ReportRegistry.csv`, and `anal
 2. Canonical tables are rebuildable.
 3. Portfolio knowledge is durable and historized.
 4. Reports are immutable run artifacts, not the primary memory system.
-5. Future executions inherit confirmed understanding from `knowledge/`, not by searching old reports.
+5. Future executions inherit confirmed understanding from `data/knowledge/`, not by searching old reports.

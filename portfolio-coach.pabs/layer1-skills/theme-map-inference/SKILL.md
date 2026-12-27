@@ -13,7 +13,7 @@ metadata:
 ## Procedure
 
 1. Run `scripts/run.py` with `--datastore` and `--workspace` after `holdings-map-confirmation`
-2. Skill loads `HoldingsMap.csv`, period-end positions for MV weighting, and optional `knowledge/themes/ThemeMapCurrent.csv`
+2. Skill loads `HoldingsMap.csv`, period-end positions for MV weighting, and optional `data/knowledge/themes/ThemeMapCurrent.csv`
 3. Read `ThemeRegistry.csv`, `ThemeMap.csv`, `ThemeCoverage.csv`, `InferenceLog.csv`, and `Metrics.csv`
 4. Merge scaffold output into the delivered report file per output contract
 
@@ -36,7 +36,7 @@ Assembly-only under `{agentWorkspace}`:
 - `ThemeRegistry.csv`, `ThemeMap.csv`
 - `ThemeCoverage.csv` — theme-level MV weights
 - `InferenceLog.csv` — per-symbol rule provenance
-- `Metrics.csv` — `themeCount`, `unassignedWeightPct`, `inferenceCoveragePct`
+- `Metrics.csv` — `themeCount`, `unassignedWeightPct`, `inferenceCoveragePct`, `inferenceCoverageBasis`, `zeroMarketValue` (weight-based percents are undefined when total MV is `$0`; coverage then uses symbol counts so the >25% unassigned banner is not silently suppressed)
 
 ## Used by
 

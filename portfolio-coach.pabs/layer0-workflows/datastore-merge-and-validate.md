@@ -25,6 +25,10 @@ Validate the bound datastore layout and report available date range for input di
 
 When the user supplies new exports, run `datastore-ingest` before analytic playbooks.
 
+## Post-write persistence verification
+
+After writing canonical tables (ingest) or a delivered report to remote/cloud storage, verify every expected file exists at the destination with non-zero size. Chat-only delivery does **not** waive writing `{userDatastore}/reports/<ReportBasename>/<ReportBasename>.md` when a writable `{userDatastore}` is bound unless the user explicitly waives persistence.
+
 ## Outputs
 
 - Datastore range summary for structured input discovery

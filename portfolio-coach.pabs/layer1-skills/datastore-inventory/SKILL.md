@@ -13,7 +13,8 @@ metadata:
 1. Run `scripts/run.py` with `--datastore` and `--workspace`
 2. Read `DataStoreInventory.csv`, `AccountCoverage.csv`, `Metrics.csv`, `RawManifestDrift.csv`, and `ReportSectionFragments.json`
 3. Merge all scaffold output into the delivered report file per `contracts/report-delivery-contract.md` and the playbook output contract; extend narrative from canonical tables where fragments are scaffold text
-4. When `manifestDriftDetected` is true in `Metrics.csv`, surface drift rows from `RawManifestDrift.csv` in sections 1 and 5
+4. When `manifestDriftDetected` is true in `Metrics.csv`, surface drift rows from `RawManifestDrift.csv` in sections 1 and 5. Drift includes missing paths, extra on-disk files, **and** `content_hash_mismatch` (SHA-256 of raw file bytes vs `SourceHash`; no CRLF/LF normalization).
+5. Treat `validationPass` as fail-closed: 0-row raw parses, missing required canonical files, `$0` market value on non-empty positions, and content-hash mismatches fail validation.
 
 ### Report sections (agent merges fragments + CSVs)
 

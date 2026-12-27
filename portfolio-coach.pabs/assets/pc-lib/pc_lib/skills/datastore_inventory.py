@@ -8,6 +8,8 @@ from pathlib import Path
 from pc_lib.analytics import snapshot_dates
 from pc_lib.canonical import (
     ACCOUNT_HISTORY_DEDUP_KEYS,
+    CONTENT_HASH_ALGO,
+    CONTENT_HASH_NEWLINE_NORMALIZATION,
     DERIVED_CANONICAL_TABLES,
     ORDER_DEDUP_KEYS,
     DatastoreLayoutError,
@@ -17,12 +19,13 @@ from pc_lib.canonical import (
     load_canonical,
     raw_dir,
     read_csv,
-    resolve_layout,
     validate_layout,
     work_dir,
     write_csv,
 )
 from pc_lib.cli import SkillArgs, SkillResult
+from pc_lib.etrade_ingest import full_file_sha256
+from pc_lib.validation import collect_fail_closed_errors, hashes_match, validation_metrics
 
 RAW_SUBFOLDERS = ("account_history", "balances", "orders", "portfolio_lot_level")
 
@@ -31,17 +34,22 @@ def _normalize_stored_path(path: str) -> str:
     return path.replace("\\", "/").strip().lstrip("./")
 
 
-def _on_disk_raw_paths(datastore: Path, raw_root: Path) -> set[str]:
+def _on_disk_raw_files(datastore: Path, raw_root: Path) -> dict[str, Path]:
+    """Map datastore-relative posix paths to on-disk files."""
     root = datastore.expanduser().resolve()
-    paths: set[str] = set()
+    files: dict[str, Path] = {}
     for sub in RAW_SUBFOLDERS:
         folder = raw_root / sub
         if not folder.is_dir():
             continue
         for path in folder.iterdir():
             if path.is_file():
-                paths.add(path.relative_to(root).as_posix())
-    return paths
+                files[path.relative_to(root).as_posix()] = path
+    return files
+
+
+def _on_disk_raw_paths(datastore: Path, raw_root: Path) -> set[str]:
+    return set(_on_disk_raw_files(datastore, raw_root))
 
 
 def _manifest_path_aliases(stored: str) -> set[str]:
@@ -61,7 +69,14 @@ def _detect_manifest_drift(
     raw_root: Path,
     manifest_rows: list[dict[str, str]],
 ) -> tuple[list[dict[str, str]], list[str]]:
-    on_disk = _on_disk_raw_paths(datastore, raw_root)
+    """Compare manifest paths AND SHA-256 content hashes against on-disk raw files.
+
+    SourceHash is SHA-256 of the file's raw bytes with no CRLF/LF normalization
+    (see CONTENT_HASH_NEWLINE_NORMALIZATION = "none"). The same digest is written
+    at ingest time by full_file_sha256.
+    """
+    on_disk_files = _on_disk_raw_files(datastore, raw_root)
+    on_disk = set(on_disk_files)
     manifest_by_path: dict[str, dict[str, str]] = {}
     manifest_aliases: set[str] = set()
     for row in manifest_rows:
@@ -73,7 +88,8 @@ def _detect_manifest_drift(
 
     drift_rows: list[dict[str, str]] = []
     for stored, row in manifest_by_path.items():
-        if not _manifest_path_aliases(stored) & on_disk:
+        hits = _manifest_path_aliases(stored) & on_disk
+        if not hits:
             drift_rows.append(
                 {
                     "DriftType": "manifest_missing_on_disk",
@@ -81,6 +97,25 @@ def _detect_manifest_drift(
                     "SourceHash": row.get("SourceHash", ""),
                     "ExportType": row.get("ExportType", ""),
                     "Details": "ingestion_manifest.csv references a raw file that is absent on disk",
+                }
+            )
+            continue
+        disk_rel = sorted(hits)[0]
+        disk_path = on_disk_files[disk_rel]
+        actual = full_file_sha256(disk_path)
+        expected = row.get("SourceHash", "")
+        if expected and not hashes_match(expected, actual):
+            drift_rows.append(
+                {
+                    "DriftType": "content_hash_mismatch",
+                    "RawStoredPath": stored,
+                    "SourceHash": expected,
+                    "ExportType": row.get("ExportType", ""),
+                    "Details": (
+                        f"on-disk {CONTENT_HASH_ALGO} {actual} does not match manifest "
+                        f"SourceHash {expected} (raw bytes, newline normalization="
+                        f"{CONTENT_HASH_NEWLINE_NORMALIZATION})"
+                    ),
                 }
             )
 
@@ -100,9 +135,11 @@ def _detect_manifest_drift(
     if drift_rows:
         missing = sum(1 for row in drift_rows if row["DriftType"] == "manifest_missing_on_disk")
         extra = sum(1 for row in drift_rows if row["DriftType"] == "disk_not_in_manifest")
+        hash_mismatch = sum(1 for row in drift_rows if row["DriftType"] == "content_hash_mismatch")
         messages.append(
             f"Manifest drift detected: {missing} manifest entry/entries missing on disk, "
-            f"{extra} on-disk file(s) not in manifest. See RawManifestDrift.csv."
+            f"{extra} on-disk file(s) not in manifest, "
+            f"{hash_mismatch} content-hash mismatch(es). See RawManifestDrift.csv."
         )
     return drift_rows, messages
 
@@ -180,7 +217,14 @@ def _build_section_fragments(
         f"Account history dedup violations: {metrics.get('accountHistoryDedupViolations', '0')}. "
         f"Manifest rows: {manifest_rows}; on-disk raw files: {raw_count}. "
         f"Manifest drift: {'detected' if metrics.get('manifestDriftDetected') == 'True' else 'none'}. "
-        "See `Metrics.csv` for summary flags."
+        f"Content-hash mismatches: {metrics.get('contentHashMismatchCount', '0')}. "
+        f"Validation: {'Pass' if metrics.get('validationPass') == 'True' else 'Fail'}"
+        + (
+            f" ({metrics.get('validationErrors')})"
+            if metrics.get("validationErrors")
+            else ""
+        )
+        + ". See `Metrics.csv` for summary flags."
     )
 
     return {
@@ -340,6 +384,15 @@ def run(args: SkillArgs) -> SkillResult:
     raw_file_count = len([r for r in inventory_rows if r["ArtifactType"] == "raw"])
     missing_on_disk = sum(1 for row in drift_rows if row["DriftType"] == "manifest_missing_on_disk")
     not_in_manifest = sum(1 for row in drift_rows if row["DriftType"] == "disk_not_in_manifest")
+    hash_mismatch = sum(1 for row in drift_rows if row["DriftType"] == "content_hash_mismatch")
+    fail_closed = collect_fail_closed_errors(
+        raw_etrade=raw,
+        canonical=canon,
+        positions=positions,
+        manifest_rows=manifest_rows,
+        hash_drift=hash_mismatch > 0,
+    )
+    val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
 
     metrics: dict[str, str] = {
         "canonicalTableCount": str(sum(1 for n in canonical_tables if (canon / n).is_file())),
@@ -351,10 +404,15 @@ def run(args: SkillArgs) -> SkillResult:
         "manifestDriftDetected": str(bool(drift_rows)),
         "manifestMissingOnDiskCount": str(missing_on_disk),
         "diskNotInManifestCount": str(not_in_manifest),
+        "contentHashMismatchCount": str(hash_mismatch),
+        "contentHashAlgo": CONTENT_HASH_ALGO,
+        "contentHashNewlineNormalization": CONTENT_HASH_NEWLINE_NORMALIZATION,
         "manifestDriftPass": str(not drift_rows),
         "ordersDedupViolations": str(orders_dedup),
         "accountHistoryDedupViolations": str(history_dedup),
-        "validationPass": str(orders_dedup == 0 and history_dedup == 0),
+        "validationPass": val_metrics["validationPass"],
+        "validationErrors": val_metrics["validationErrors"],
+        "validationErrorCount": val_metrics["validationErrorCount"],
         "accountCount": str(len(accounts)),
         "positionSnapshotCount": str(pos_snap_count),
         "positionSnapshotDateMin": pos_snap_min,
@@ -410,5 +468,9 @@ def run(args: SkillArgs) -> SkillResult:
         status="ok",
         artifacts=[str(inv_path), str(cov_path), str(met_path), str(drift_path), str(frag_path)],
         metrics={k: v for k, v in metrics.items()},
-        messages=messages + drift_messages + ["Wrote datastore inventory artifacts and report section fragments"],
+        messages=messages + drift_messages + (
+            [f"Validation failed (fail-closed): {val_metrics['validationErrors']}"]
+            if val_metrics["validationErrors"]
+            else []
+        ) + ["Wrote datastore inventory artifacts and report section fragments"],
     )

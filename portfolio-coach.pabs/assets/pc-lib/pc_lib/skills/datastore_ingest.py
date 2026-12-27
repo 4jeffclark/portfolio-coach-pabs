@@ -17,6 +17,7 @@ from pc_lib.canonical import (
 from pc_lib.cli import SkillArgs, SkillResult
 from pc_lib.etrade_ingest import stage_inputs
 from pc_lib.etrade_rebuild import rebuild_canonical
+from pc_lib.validation import collect_fail_closed_errors, validation_metrics
 
 
 def _dedup_violations(rows: list[dict], keys: list[str]) -> int:
@@ -87,6 +88,16 @@ def run(args: SkillArgs) -> SkillResult:
     orders_dedup = _dedup_violations(orders, list(ORDER_DEDUP_KEYS))
     history_dedup = _dedup_violations(history, list(ACCOUNT_HISTORY_DEDUP_KEYS))
     range_start, range_end = _available_range(args.datastore)
+    manifest_rows = load_canonical(args.datastore, "ingestion_manifest.csv")
+    fail_closed = collect_fail_closed_errors(
+        raw_etrade=layout.raw_etrade,
+        canonical=layout.canonical,
+        positions=positions_after,
+        manifest_rows=manifest_rows,
+        extra_zero_row_paths=list(rebuild_stats.get("zeroRowRawPaths") or []),
+        reported_totals=list(rebuild_stats.get("reportedTotals") or []),
+    )
+    val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
 
     merge_rows = staged or [{"OriginalFileName": "", "Action": "none", "Subfolder": "", "SourceHash": "", "StoredFileName": ""}]
     merge_path = write_csv(
@@ -113,7 +124,9 @@ def run(args: SkillArgs) -> SkillResult:
         "portfolioSymbolCountDelta": str(symbol_count_delta),
         "ordersDedupViolations": str(orders_dedup),
         "accountHistoryDedupViolations": str(history_dedup),
-        "validationPass": str(orders_dedup == 0 and history_dedup == 0),
+        "validationPass": val_metrics["validationPass"],
+        "validationErrors": val_metrics["validationErrors"],
+        "validationErrorCount": val_metrics["validationErrorCount"],
         "availableRangeStart": range_start,
         "availableRangeEnd": range_end,
     }
@@ -131,6 +144,12 @@ def run(args: SkillArgs) -> SkillResult:
             f"Order dedup violations: **{orders_dedup}**. "
             f"Account history dedup violations: **{history_dedup}**. "
             f"Validation: **{'Pass' if metrics['validationPass'] == 'True' else 'Fail'}**. "
+            + (
+                f" Fail-closed reasons: {metrics['validationErrors']}."
+                if metrics.get("validationErrors")
+                else ""
+            )
+            + " "
             f"Portfolio symbol universe: **{symbol_count_before}** → **{symbol_count_after}** "
             f"(delta **{symbol_count_delta:+d}**; position rows **{position_rows_before}** → **{position_rows_after}**)."
         ),
@@ -141,6 +160,9 @@ def run(args: SkillArgs) -> SkillResult:
     }
     frag_path = out / "ReportSectionFragments.json"
     frag_path.write_text(json.dumps(fragments, indent=2) + "\n", encoding="utf-8")
+
+    if val_metrics["validationErrors"]:
+        messages.append(f"Validation failed (fail-closed): {val_metrics['validationErrors']}")
 
     return SkillResult(
         skill="datastore-ingest",

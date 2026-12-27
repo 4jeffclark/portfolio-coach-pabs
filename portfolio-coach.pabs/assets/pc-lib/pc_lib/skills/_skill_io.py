@@ -60,7 +60,15 @@ def upstream_csv(args: SkillArgs, skill_id: str, filename: str) -> list[dict[str
 
 
 def write_metrics(path: Path, metrics: dict[str, Any]) -> Path:
-    rows = [{"Metric": k, "Value": str(v)} for k, v in metrics.items()]
+    rows = []
+    for k, v in metrics.items():
+        if v is None:
+            rendered = ""
+        elif isinstance(v, bool):
+            rendered = str(v)
+        else:
+            rendered = str(v)
+        rows.append({"Metric": k, "Value": rendered})
     return write_csv(path, ["Metric", "Value"], rows)
 
 

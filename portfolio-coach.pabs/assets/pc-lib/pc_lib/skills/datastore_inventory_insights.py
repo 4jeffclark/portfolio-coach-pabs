@@ -43,7 +43,7 @@ def run(args: SkillArgs) -> SkillResult:
         f"- Raw files indexed: **{len(raw)}**",
         f"- Canonical tables indexed: **{len(canon)}**",
         f"- Orders date range: {orders.get('DateMin', 'n/a')} → {orders.get('DateMax', 'n/a')}",
-        f"- Validation pass (dedup keys): **{met_rows.get('validationPass', 'unknown')}**",
+        f"- Validation pass (fail-closed): **{met_rows.get('validationPass', 'unknown')}**",
         f"- Position snapshots: **{met_rows.get('positionSnapshotCount', '0')}** "
         f"({met_rows.get('positionSnapshotDateMin', 'n/a')} → {met_rows.get('positionSnapshotDateMax', 'n/a')})",
         "",

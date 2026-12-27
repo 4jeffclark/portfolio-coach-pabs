@@ -63,3 +63,9 @@ Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portable
 - Report folder exists and contains **only** the delivered `.md` file (unless the user explicitly requested assembly retention for debugging).
 - Delivered filename matches the report folder basename.
 - All sections required by the playbook output contract are present in the delivered file, including content formerly split across separate markdown or CSV deliverables.
+
+### Post-write persistence verification
+
+After writing canonical tables or a delivered report to remote/cloud storage (or any bound `{userDatastore}`), verify **every expected file exists at the destination with non-zero size**. A successful local write is not sufficient; confirm the remote copy.
+
+Even when the user asks to post results in chat, the delivered `.md` report **MUST** still be written to `{userDatastore}/reports/` whenever a writable `{userDatastore}` is bound, unless the user explicitly waives persistence.

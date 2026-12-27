@@ -13,6 +13,8 @@ metadata:
 1. Run `scripts/run.py` with `--datastore` and `--workspace`
 2. Read `MergeLog.csv`, `Metrics.csv`, and `ReportSectionFragments.json`
 3. Merge all scaffold output into the delivered report file per `contracts/report-delivery-contract.md` and `contracts/datastore-ingest-report-artifact-contract.md`
+4. After writing canonical tables or the delivered report to remote/cloud storage, verify every expected file exists at the destination with non-zero size. Chat-only delivery does not waive `{userDatastore}/reports/` persistence unless explicitly waived.
+5. Treat `validationPass` as fail-closed: 0-row raw parses, missing required canonical files (for example `positions_lot_level.csv` when portfolio raw exports exist), and `$0` market value on non-empty positions are validation failures.
 
 ## Scripts
 

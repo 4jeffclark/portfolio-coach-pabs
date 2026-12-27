@@ -35,7 +35,7 @@ Merge into the delivered file:
 
 Embed all quantitative tables from assembly CSVs. Include composition narrative, weights, flows, thesis health, evolution, liquidity, concentration, embedded market context, overlay sections when enabled, and evaluation/interview appendices when `evaluation: true`.
 
-When `rollupLens` is `theme` or `thesis`, embed `ThemeCoverage.csv` summary and banner when `unassignedWeightPct` from skill metrics exceeds **25%**.
+When `rollupLens` is `theme` or `thesis`, embed `ThemeCoverage.csv` summary and banner when `unassignedWeightPct` from skill metrics exceeds **25%**. When `zeroMarketValue` is true (or `unassignedWeightPct` is null), weight-based coverage is undefined — use symbol-count coverage (`inferenceCoverageBasis: symbol_count`) and still surface the unassigned banner whenever the symbol-count unassigned share exceeds 25%. Never treat `$0` total MV as `unassignedWeightPct: 0` / `inferenceCoveragePct: 100`.
 
 ## Post-run verification
 

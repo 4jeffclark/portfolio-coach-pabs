@@ -256,7 +256,24 @@ def mapping_universe(
 
 
 def _parse_asof(row: dict[str, str]) -> str:
-    return (row.get("AsOfLocal") or "")[:10].replace("/", "-")
+    """Normalize AsOfLocal to ``YYYY-MM-DD``.
+
+    Compact ``YYYYMMDD`` values are converted so snapshot matching never
+    silently drops rows and yields $0 market value. Datetime strings such as
+    ``YYYY-MM-DD HH:MM:SS`` keep the date prefix.
+    """
+    raw = (row.get("AsOfLocal") or "").strip()
+    if not raw:
+        return ""
+    if re.match(r"^\d{8}\b", raw):
+        return f"{raw[0:4]}-{raw[4:6]}-{raw[6:8]}"
+    iso = raw[:10].replace("/", "-")
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", iso):
+        return iso
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})", raw)
+    if m:
+        return f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+    return iso
 
 
 def snapshot_dates(positions: list[dict[str, str]]) -> list[str]:
@@ -303,9 +320,10 @@ def count_position_row_types(positions: list[dict[str, str]]) -> dict[str, int]:
     counts = {"summary": 0, "lot_detail": 0, "other": 0}
     for row in positions:
         raw = (row.get("PositionRaw") or "").strip()
+        row_type = (row.get("RowType") or "").strip().lower()
         if is_position_summary_row(row):
             counts["summary"] += 1
-        elif raw and is_lot_detail_position_raw(raw):
+        elif row_type in {"lot_detail", "lot", "lot_subrow"} or (raw and is_lot_detail_position_raw(raw)):
             counts["lot_detail"] += 1
         else:
             counts["other"] += 1

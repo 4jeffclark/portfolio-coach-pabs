@@ -48,6 +48,58 @@ ACCOUNT_HISTORY_DEDUP_KEYS = (
     "AccountId", "ActivityDateTime", "ActivityType", "Description", "Amount", "Fee", "Commission",
 )
 
+# Canonical positions_lot_level.csv columns. RowType marks parent summaries vs lot sub-rows.
+POSITION_LOT_LEVEL_FIELDS = [
+    "SourceHash",
+    "RawStoredPath",
+    "AsOfLocal",
+    "AsOfTimeZone",
+    "AccountId",
+    "MaskedAccount",
+    "AccountLabel",
+    "PositionRaw",
+    "RowType",
+    "Symbol",
+    "Quantity",
+    "LotCount",
+    "DateAcquired",
+    "Term",
+    "CostBasis",
+    "ULPrice",
+    "ULChange",
+    "Mark",
+    "MarkChange",
+    "NetCostBasis",
+    "TodaysNetGain",
+    "OpenNetGain",
+    "MarketValue",
+    "Bid",
+    "Ask",
+    "EarningsDate",
+]
+
+ROW_TYPE_POSITION_SUMMARY = "position_summary"
+ROW_TYPE_LOT_DETAIL = "lot_detail"
+
+# SHA-256 of raw file bytes (no CRLF/LF normalization). Same digest as ingest SourceHash.
+CONTENT_HASH_ALGO = "sha256"
+CONTENT_HASH_NEWLINE_NORMALIZATION = "none"  # hash the on-disk bytes as stored
+
+
+def account_id_from_masked(masked: str) -> str:
+    """Stable non-blank AccountId when an export has MaskedAccount but no AccountId."""
+    token = re.sub(r"[^A-Za-z0-9]", "", (masked or "").strip())
+    if not token:
+        return ""
+    return f"MASKED_{token.upper()}"
+
+
+def ensure_account_id(row: dict[str, str]) -> dict[str, str]:
+    """Populate AccountId from MaskedAccount when AccountId is blank."""
+    if not (row.get("AccountId") or "").strip() and (row.get("MaskedAccount") or "").strip():
+        row["AccountId"] = account_id_from_masked(row["MaskedAccount"])
+    return row
+
 
 class DatastoreLayoutError(Exception):
     """Raised when the bound userDatastore cannot be resolved to a usable layout."""
@@ -232,14 +284,28 @@ def load_canonical(datastore: Path, name: str) -> list[dict[str, str]]:
 
 
 def date_range_for_table(rows: list[dict[str, str]], table_name: str) -> tuple[str, str]:
-    """Return (min, max) using contract-defined date columns for the table."""
+    """Return (min, max) using contract-defined date columns for the table.
+
+    When both ``MinDate`` and ``MaxDate`` columns exist (ingestion_manifest.csv),
+    the range is ``min(MinDate)`` through ``max(MaxDate)`` — not min/max of MinDate
+    alone, which previously printed ``MinDate to MinDate``.
+    """
     if not rows:
         return "", ""
-    for col in CANONICAL_DATE_COLUMNS.get(table_name, []):
-        if col in rows[0]:
-            dates = sorted(r.get(col, "")[:10] for r in rows if r.get(col))
-            if dates:
-                return dates[0], dates[-1]
+    cols = [c for c in CANONICAL_DATE_COLUMNS.get(table_name, []) if c in rows[0]]
+    if not cols:
+        return "", ""
+    if "MinDate" in cols and "MaxDate" in cols:
+        mins = [r.get("MinDate", "")[:10] for r in rows if r.get("MinDate")]
+        maxs = [r.get("MaxDate", "")[:10] for r in rows if r.get("MaxDate")]
+        if not mins and not maxs:
+            return "", ""
+        lo = min(mins) if mins else min(maxs)
+        hi = max(maxs) if maxs else max(mins)
+        return lo, hi
+    dates = sorted(r.get(cols[0], "")[:10] for r in rows if r.get(cols[0]))
+    if dates:
+        return dates[0], dates[-1]
     return "", ""
 
 
@@ -301,7 +367,15 @@ def is_lot_detail_position_raw(raw: str) -> bool:
 
 
 def is_position_summary_row(row: dict[str, str]) -> bool:
-    """True for parent position rows (``TICKER +N Shares``), not lot-detail sub-rows."""
+    """True for parent position rows, not lot-detail sub-rows.
+
+    Prefers explicit ``RowType`` (``position_summary`` vs ``lot_detail``) as written
+    by the View Summary and lot-level parsers. Falls back to ``PositionRaw``
+    markers from older exports (``TICKER +N Shares`` vs ``50  09/07/2018``).
+    """
+    row_type = (row.get("RowType") or "").strip().lower()
+    if row_type:
+        return row_type in {ROW_TYPE_POSITION_SUMMARY, "summary", "parent"}
     raw = (row.get("PositionRaw") or "").strip()
     if not raw or is_lot_detail_position_raw(raw):
         return False

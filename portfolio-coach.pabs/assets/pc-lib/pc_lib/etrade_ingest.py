@@ -27,19 +27,40 @@ def classify_raw_subfolder(path: Path) -> str | None:
         return "orders"
     if "history" in name:
         return "account_history"
-    if "balance" in name or "summary" in name:
-        return "balances"
-    if "portfolio" in name or "position" in name or "lot" in name:
+    # View Summary / All Positions before generic "summary" (balances).
+    if (
+        "portfolio" in name
+        or "position" in name
+        or "lot" in name
+        or "all positions" in name
+        or "view summary" in name
+    ):
         return "portfolio_lot_level"
+    if "balance" in name:
+        return "balances"
+    if "summary" in name:
+        try:
+            head = path.read_text(encoding="utf-8-sig", errors="replace")[:2000].lower()
+        except OSError:
+            return "balances"
+        if "view summary" in head or "all positions" in head or "last price" in head:
+            return "portfolio_lot_level"
+        return "balances"
     try:
-        first = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()[0].lower()
+        text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return None
+    head = text[:2000].lower()
+    first = text.splitlines()[0].lower() if text else ""
     if "order" in first:
         return "orders"
-    if "history" in first or "date / time" in path.read_text(encoding="utf-8-sig", errors="replace")[:500].lower():
+    if "history" in first or "date / time" in head:
         return "account_history"
-    if "all accounts" in first and "account\"" in path.read_text(encoding="utf-8-sig", errors="replace")[:800].lower():
+    if "view summary" in head or "all positions" in head or first.strip() == "account summary":
+        return "portfolio_lot_level"
+    if "last price" in head and "value $" in head and "symbol" in head:
+        return "portfolio_lot_level"
+    if "all accounts" in first and "account\"" in head:
         return "balances"
     if "position" in first:
         return "portfolio_lot_level"
@@ -121,17 +142,43 @@ def masked_account_from_label(label: str) -> str:
     return m.group(0) if m else ""
 
 
-def parse_export_title(title_line: str) -> tuple[str, str]:
-    """Return (ExportedAtLocal, ExportedAtTimeZone) from E*TRADE title row."""
-    tz = "EST"
-    if " EST" in title_line:
-        tz = "EST"
-    m = re.search(r"as of (\d{2}/\d{2}/\d{2}) at (\d{2}:\d{2} [AP]M)", title_line, re.I)
+_GENERATED_AT_RE = re.compile(
+    r"Generated at\s+(\w+\s+\d{1,2}\s+\d{4}\s+\d{1,2}:\d{2}\s+[AP]M)\s+(ET|EST|EDT)\b",
+    re.I,
+)
+
+
+def parse_generated_at(text: str) -> tuple[str, str]:
+    """Parse ``Generated at <Mon DD YYYY HH:MM AM/PM ET>`` footer timestamps."""
+    m = _GENERATED_AT_RE.search(text or "")
     if not m:
-        return "", tz
-    date_part, time_part = m.group(1), m.group(2)
+        return "", ""
     try:
-        dt = datetime.strptime(f"{date_part} {time_part}", "%m/%d/%y %I:%M %p")
+        dt = datetime.strptime(m.group(1), "%b %d %Y %I:%M %p")
+        tz = m.group(2).upper()
+        if tz == "ET":
+            tz = "EST"
         return dt.strftime("%Y-%m-%d %H:%M:%S"), tz
     except ValueError:
-        return "", tz
+        return "", ""
+
+
+def parse_export_title(title_line: str) -> tuple[str, str]:
+    """Return (ExportedAtLocal, ExportedAtTimeZone) from E*TRADE title or footer."""
+    tz = "EST"
+    if " EDT" in title_line.upper():
+        tz = "EDT"
+    elif " EST" in title_line.upper() or " ET" in title_line.upper():
+        tz = "EST"
+    m = re.search(r"as of (\d{2}/\d{2}/\d{2}) at (\d{1,2}:\d{2} [AP]M)", title_line, re.I)
+    if m:
+        date_part, time_part = m.group(1), m.group(2)
+        try:
+            dt = datetime.strptime(f"{date_part} {time_part}", "%m/%d/%y %I:%M %p")
+            return dt.strftime("%Y-%m-%d %H:%M:%S"), tz
+        except ValueError:
+            pass
+    generated, gen_tz = parse_generated_at(title_line)
+    if generated:
+        return generated, gen_tz or tz
+    return "", tz

@@ -68,15 +68,15 @@ Required for `portfolio-composition-review` and any playbook that enriches outpu
 Symbol,AssetClass,AssetSubclass,GICSSector,GICSIndustry,StyleBucket,LiquidityRole,MappingConfidence,MappingSource,Notes
 ```
 
-Durable promotion target: `{userDatastore}/knowledge/holdings/HoldingsMapCurrent.csv` (see layout resolution in [`user-datastore-layout.md`](user-datastore-layout.md)).
+Durable promotion target: `{userDatastore}/data/knowledge/holdings/HoldingsMapCurrent.csv` (see layout resolution in [`user-datastore-layout.md`](user-datastore-layout.md)).
 
 ### `ThemeRegistry.csv` / `ThemeMap.csv`
 
-Required when `rollupLens` is `theme` or `thesis`. Durable targets under `{userDatastore}/knowledge/themes/`.
+Required when `rollupLens` is `theme` or `thesis`. Durable targets under `{userDatastore}/data/knowledge/themes/`.
 
 **Inference precedence** (when durable files are absent):
 
-1. `knowledge/themes/ThemeMapCurrent.csv` — user-confirmed assignments win (`MappingSource: knowledge`)
+1. `data/knowledge/themes/ThemeMapCurrent.csv` — user-confirmed assignments win (`MappingSource: knowledge`)
 2. Deterministic rules in `pc-lib` — holdings layer (subclass, GICS sector), pack `assets/theme-rules/`, position-weighted coverage
 3. `THEME_UNASSIGNED` — residual bucket; target < 40% period-end MV on first inference
 
@@ -84,7 +84,7 @@ Required when `rollupLens` is `theme` or `thesis`. Durable targets under `{userD
 
 ### `ThesisRegistry.csv` / `ThesisAssignment.csv`
 
-Required when `rollupLens` is `thesis`. Durable targets under `{userDatastore}/knowledge/theses/`.
+Required when `rollupLens` is `thesis`. Durable targets under `{userDatastore}/data/knowledge/theses/`.
 
 ### `MappingDiscovery.md`
 

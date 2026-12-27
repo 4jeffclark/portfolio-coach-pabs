@@ -35,4 +35,4 @@ Merge into the delivered file:
 
 ## Post-run verification
 
-Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/post-run-checklist.md).
+Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/post-run-checklist.md). After writing canonical tables or the delivered report to remote/cloud storage, verify every expected file exists at the destination with non-zero size. Chat-only delivery does not waive `{userDatastore}/reports/` persistence unless explicitly waived.

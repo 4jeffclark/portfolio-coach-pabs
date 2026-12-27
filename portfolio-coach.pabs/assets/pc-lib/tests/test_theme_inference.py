@@ -10,7 +10,7 @@ PC_LIB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PC_LIB))
 
 from pc_lib.holdings_inference import infer_holdings_map, infer_holdings_row  # noqa: E402
-from pc_lib.theme_inference import infer_theme_registry, infer_thesis_registry  # noqa: E402
+from pc_lib.theme_inference import infer_theme_registry, infer_thesis_registry, theme_inference_metrics  # noqa: E402
 
 
 FIXTURE_SYMBOLS = [
@@ -117,6 +117,79 @@ class ThemeInferenceTests(unittest.TestCase):
         thesis_ids = {r["ThesisId"] for r in registry}
         self.assertIn("THESIS_DEFENSIVE_FIXED_INCOME", thesis_ids)
         self.assertIn("THESIS_TECH_AI", thesis_ids)
+
+
+class ZeroMarketValueMetricsTests(unittest.TestCase):
+    def test_zero_mv_does_not_report_100_percent_coverage(self) -> None:
+        coverage = [
+            {
+                "ThemeId": "THEME_UNASSIGNED",
+                "ThemeLabel": "Unassigned",
+                "SymbolCount": "3",
+                "PeriodEndMV": "0.00",
+                "WeightPct": "0.00",
+            }
+        ]
+        metrics = theme_inference_metrics(coverage)
+        self.assertTrue(metrics["zeroMarketValue"])
+        self.assertEqual(metrics["inferenceCoverageBasis"], "symbol_count")
+        self.assertNotEqual(metrics["inferenceCoveragePct"], 100)
+        self.assertNotEqual(metrics["unassignedWeightPct"], 0)
+        self.assertEqual(metrics["unassignedWeightPct"], 100.0)
+        self.assertEqual(metrics["inferenceCoveragePct"], 0.0)
+        self.assertIn("warning", metrics["status"])
+
+    def test_zero_mv_mixed_assignment_uses_symbol_counts(self) -> None:
+        coverage = [
+            {
+                "ThemeId": "THEME_TECH_AI",
+                "ThemeLabel": "Tech",
+                "SymbolCount": "1",
+                "PeriodEndMV": "0.00",
+                "WeightPct": "0.00",
+            },
+            {
+                "ThemeId": "THEME_UNASSIGNED",
+                "ThemeLabel": "Unassigned",
+                "SymbolCount": "3",
+                "PeriodEndMV": "0.00",
+                "WeightPct": "0.00",
+            },
+        ]
+        metrics = theme_inference_metrics(coverage)
+        self.assertEqual(metrics["unassignedWeightPct"], 75.0)
+        self.assertGreater(metrics["unassignedWeightPct"], 25.0)
+        self.assertEqual(metrics["inferenceCoveragePct"], 25.0)
+
+    def test_zero_mv_no_symbols_returns_null_coverage(self) -> None:
+        metrics = theme_inference_metrics([])
+        self.assertTrue(metrics["zeroMarketValue"])
+        self.assertIsNone(metrics["unassignedWeightPct"])
+        self.assertIsNone(metrics["inferenceCoveragePct"])
+        self.assertEqual(metrics["status"], "error")
+
+    def test_nonzero_mv_still_weight_based(self) -> None:
+        coverage = [
+            {
+                "ThemeId": "THEME_TECH_AI",
+                "ThemeLabel": "Tech",
+                "SymbolCount": "1",
+                "PeriodEndMV": "80.00",
+                "WeightPct": "80.00",
+            },
+            {
+                "ThemeId": "THEME_UNASSIGNED",
+                "ThemeLabel": "Unassigned",
+                "SymbolCount": "1",
+                "PeriodEndMV": "20.00",
+                "WeightPct": "20.00",
+            },
+        ]
+        metrics = theme_inference_metrics(coverage)
+        self.assertFalse(metrics["zeroMarketValue"])
+        self.assertEqual(metrics["inferenceCoverageBasis"], "market_value")
+        self.assertEqual(metrics["unassignedWeightPct"], 20.0)
+        self.assertEqual(metrics["inferenceCoveragePct"], 80.0)
 
 
 if __name__ == "__main__":

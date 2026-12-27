@@ -45,7 +45,7 @@ Supported export types: `balances`, `account_history`, `orders`, `portfolio_lot_
 
 ## Knowledge
 
-`{userDatastore}/knowledge/` or `{userDatastore}/data/knowledge/` — durable portfolio memory per [`persistent-knowledge-model.md`](persistent-knowledge-model.md).
+`{userDatastore}/data/knowledge/` — durable portfolio memory per [`persistent-knowledge-model.md`](persistent-knowledge-model.md). Legacy `{userDatastore}/knowledge/` at datastore root is still resolved when the standard path is absent.
 
 Domains: `holdings/`, `themes/`, `theses/`, `policies/`, `market/`, `reports/`, `analytics/`.
 

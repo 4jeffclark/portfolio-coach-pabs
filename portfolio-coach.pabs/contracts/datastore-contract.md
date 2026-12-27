@@ -112,7 +112,7 @@ Canonical outputs:
 
 ### Portfolio Lot Level
 
-Native shape:
+Native shape (lot-level / indented Share rows):
 
 - Line 1 is a title/as-of line.
 - Line 2 is the CSV header.
@@ -121,11 +121,23 @@ Native shape:
 - `Portfolio Analysis` is a summary row, not a position.
 - `Cash on Deposit: $...` is a cash summary row, not a position.
 
+Native shape (*View Summary - All Positions*):
+
+- Line 1 is `Account Summary`.
+- An account-summary table follows (`Account`, `Net Account Value`, cash columns).
+- Holdings header around line 11: `Symbol, Last Price $, ..., Quantity, ..., Value $`.
+- Parent position summary rows (ticker in `Symbol`) plus lot sub-rows (empty/date first cell).
+- `CASH` and `TOTAL` rows are not positions; `CASH` feeds `cash.csv` (`PortfolioCashOnDeposit`); `TOTAL` is the export-reported market-value total used for reconciliation.
+- Footer: `Generated at <Mon DD YYYY HH:MM AM/PM ET>`.
+
 Canonical outputs:
 
-- `positions_lot_level.csv`
+- `positions_lot_level.csv` (parent rows `RowType=position_summary`; lot sub-rows `RowType=lot_detail`)
+- `accounts.csv` (from the account-summary section when present)
 - `cash.csv`
 - `ingestion_manifest.csv`
+
+When `AccountId` is absent but `MaskedAccount` is present, populate a stable non-blank `AccountId` fallback `MASKED_<TOKEN>` derived from `MaskedAccount`.
 
 ## Account Normalization
 
@@ -406,6 +418,7 @@ AccountId
 MaskedAccount
 AccountLabel
 PositionRaw
+RowType
 Symbol
 Quantity
 LotCount
@@ -429,8 +442,11 @@ Implementation hints:
 
 - Carry the current account section header into each following position row.
 - Parse `PositionRaw` for symbol and lot count when possible.
+- Set `RowType` to `position_summary` for parent holdings and `lot_detail` for lot sub-rows. `is_position_summary_row` prefers `RowType`, then `PositionRaw`.
+- Market value aggregation (`symbol_market_values`) sums **parent summary rows only** — never lot sub-rows — so each symbol is counted once.
 - Parse `DateAcquired` into `yyyy-MM-dd`.
 - Preserve `PositionRaw` exactly enough to audit parsing decisions.
+- Compact `AsOfLocal` values `YYYYMMDD` must be normalized to `YYYY-MM-DD` before snapshot matching.
 
 ### `ingestion_manifest.csv`
 
@@ -453,6 +469,8 @@ Implementation hints:
 - `MinDate` and `MaxDate` for orders should use order dates.
 - `MinDate` and `MaxDate` for portfolio lot-level files should use `DateAcquired`.
 - Balance exports may have blank `MinDate` and `MaxDate` because they are point-in-time snapshots.
+- When profiling `ingestion_manifest.csv` itself, the table date range is `min(MinDate)` through `max(MaxDate)`, not min/max of `MinDate` alone.
+- `SourceHash` is SHA-256 of the raw file **bytes as stored** (no CRLF/LF normalization). Inventory drift detection must compare this digest, not paths alone.
 
 ## Incremental Merge and Rebuild
 
@@ -503,13 +521,20 @@ Canonical rebuild is a full re-derivation, not an in-place patch. Derived tables
 
 Before period selection or analysis, verify at minimum:
 
-1. Every `ingestion_manifest.csv` row points to an existing raw file whose hash matches `SourceHash`.
+1. Every `ingestion_manifest.csv` row points to an existing raw file whose SHA-256 (raw bytes, no newline normalization) matches `SourceHash`.
 2. Canonical dedup keys contain no duplicates for `orders.csv` and `account_history.csv`.
 3. Combined date ranges in canonical tables reflect the merged result, not just the newest attachment.
 4. Newly expected dates or accounts from the supplied files appear in canonical output.
 5. Raw file count increased only for truly new hashes.
+6. **Fail closed** (`validationPass: false` with explicit error reasons) when:
+   - a raw export file produces 0 parsed rows,
+   - a required canonical file is missing (for example `positions_lot_level.csv` when portfolio raw exports exist),
+   - positions exist (>0 rows/symbols) yet total computed `MarketValue` is `0`, or
+   - computed MV fails to reconcile with an export-reported `TOTAL` when present.
 
 State any validation failure, partial merge, or parser limitation explicitly before proceeding.
+
+After writing canonical tables to remote/cloud storage, verify every expected file exists at the destination with non-zero size.
 
 ## Datastore-Aware Period Selection
 
