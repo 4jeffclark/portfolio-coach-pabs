@@ -127,7 +127,8 @@ Native shape (*View Summary - All Positions*):
 - An account-summary table follows (`Account`, `Net Account Value`, cash columns).
 - Holdings header around line 11: `Symbol, Last Price $, ..., Quantity, ..., Value $`.
 - Parent position summary rows (ticker in `Symbol`) plus lot sub-rows (empty/date first cell).
-- `CASH` and `TOTAL` rows are not positions; `CASH` feeds `cash.csv` (`PortfolioCashOnDeposit`); `TOTAL` is the export-reported market-value total used for reconciliation.
+- `CASH` and `TOTAL` rows are not positions. `CASH` feeds `cash.csv` (`PortfolioCashOnDeposit`). The `CASH` value may be on the same row or on the **following line** immediately before `TOTAL`; the continuation line is cash, never a lot sub-row.
+- `TOTAL` is net account value: **positions market value + `PortfolioCashOnDeposit`**. Reconciliation must use that sum (do not add overlapping available-to-withdraw or purchasing-power fields).
 - Footer: `Generated at <Mon DD YYYY HH:MM AM/PM ET>`.
 
 Canonical outputs:
@@ -530,11 +531,12 @@ Before period selection or analysis, verify at minimum:
    - a raw export file produces 0 parsed rows,
    - a required canonical file is missing (for example `positions_lot_level.csv` when portfolio raw exports exist),
    - positions exist (>0 rows/symbols) yet total computed `MarketValue` is `0`, or
-   - computed MV fails to reconcile with an export-reported `TOTAL` when present.
+   - computed NAV (`positions_mv + PortfolioCashOnDeposit`) fails to reconcile with an export-reported `TOTAL` when present,
+   - portfolio raw exports contain `CASH` but `cash.csv` has no `PortfolioCashOnDeposit` rows.
 
 State any validation failure, partial merge, or parser limitation explicitly before proceeding.
 
-After writing canonical tables to remote/cloud storage, verify every expected file exists at the destination with non-zero size.
+After writing canonical tables to remote/cloud storage, **read back** every expected file: confirm CSV headers, exact row count, and SHA-256 of the destination bytes. Existence and non-zero size are not enough — an 11-byte `placeholder` file must fail the run. Fail if any expected canonical table is missing or placeholder-only.
 
 ## Datastore-Aware Period Selection
 

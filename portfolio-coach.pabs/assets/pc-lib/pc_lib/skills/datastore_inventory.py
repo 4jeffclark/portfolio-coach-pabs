@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from pc_lib.analytics import snapshot_dates
+from pc_lib.analytics import snapshot_dates, total_market_value
 from pc_lib.canonical import (
     ACCOUNT_HISTORY_DEDUP_KEYS,
     CONTENT_HASH_ALGO,
@@ -20,14 +20,57 @@ from pc_lib.canonical import (
     raw_dir,
     read_csv,
     validate_layout,
+    verify_csv_readback,
     work_dir,
     write_csv,
 )
 from pc_lib.cli import SkillArgs, SkillResult
 from pc_lib.etrade_ingest import full_file_sha256
-from pc_lib.validation import collect_fail_closed_errors, hashes_match, validation_metrics
+from pc_lib.etrade_rebuild import parse_portfolio_export
+from pc_lib.validation import (
+    collect_fail_closed_errors,
+    hashes_match,
+    portfolio_cash_on_deposit,
+    validation_metrics,
+)
 
 RAW_SUBFOLDERS = ("account_history", "balances", "orders", "portfolio_lot_level")
+
+
+def _row_matches_raw_file(row: dict[str, str], path: Path) -> bool:
+    stored = _normalize_stored_path(row.get("RawStoredPath") or "")
+    return stored.endswith(path.name) or path.name in stored.split("/")[-1]
+
+
+def _canonical_reported_totals(
+    raw_root: Path,
+    positions: list[dict[str, str]],
+    cash_rows: list[dict[str, str]],
+) -> list[tuple[str, float, float]]:
+    """Reconcile each export TOTAL against canonical positions MV + cash on deposit.
+
+    Prefers on-disk canonical rows so empty cash.csv / stale lots fail inventory
+    even if a live re-parse of the raw file would now be correct.
+    """
+    folder = raw_root / "portfolio_lot_level"
+    if not folder.is_dir():
+        return []
+    out: list[tuple[str, float, float]] = []
+    for path in sorted(folder.iterdir()):
+        if not path.is_file():
+            continue
+        parsed = parse_portfolio_export(path, "", path.name)
+        reported = parsed.get("reportedTotalMarketValue")
+        if reported is None:
+            continue
+        file_pos = [r for r in positions if _row_matches_raw_file(r, path)]
+        file_cash = [r for r in cash_rows if _row_matches_raw_file(r, path)]
+        if file_pos or file_cash:
+            computed = total_market_value(file_pos) + portfolio_cash_on_deposit(file_cash)
+        else:
+            computed = total_market_value(parsed["positions"]) + portfolio_cash_on_deposit(parsed["cash"])
+        out.append((path.name, computed, float(reported)))
+    return out
 
 
 def _normalize_stored_path(path: str) -> str:
@@ -379,19 +422,27 @@ def run(args: SkillArgs) -> SkillResult:
     orders_dedup = _dedup_key_violations(orders, list(ORDER_DEDUP_KEYS))
     history_dedup = _dedup_key_violations(history, list(ACCOUNT_HISTORY_DEDUP_KEYS))
     cash_path = canon / "cash.csv"
+    cash_rows = load_canonical(args.datastore, "cash.csv")
     manifest_rows = load_canonical(args.datastore, "ingestion_manifest.csv")
     drift_rows, drift_messages = _detect_manifest_drift(args.datastore, raw, manifest_rows)
     raw_file_count = len([r for r in inventory_rows if r["ArtifactType"] == "raw"])
     missing_on_disk = sum(1 for row in drift_rows if row["DriftType"] == "manifest_missing_on_disk")
     not_in_manifest = sum(1 for row in drift_rows if row["DriftType"] == "disk_not_in_manifest")
     hash_mismatch = sum(1 for row in drift_rows if row["DriftType"] == "content_hash_mismatch")
+    reported_totals = _canonical_reported_totals(raw, positions, cash_rows)
+    persist_errors: list[str] = []
+    for name in ("positions_lot_level.csv", "cash.csv", "accounts.csv", "ingestion_manifest.csv"):
+        persist_errors.extend(verify_csv_readback(canon / name))
     fail_closed = collect_fail_closed_errors(
         raw_etrade=raw,
         canonical=canon,
         positions=positions,
         manifest_rows=manifest_rows,
         hash_drift=hash_mismatch > 0,
+        cash_rows=cash_rows,
+        reported_totals=reported_totals,
     )
+    fail_closed.extend(persist_errors)
     val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
 
     metrics: dict[str, str] = {

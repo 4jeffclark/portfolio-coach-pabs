@@ -12,15 +12,24 @@ from pc_lib.analytics import (
     symbol_market_values,
     total_market_value,
 )
-from pc_lib.canonical import ROW_TYPE_LOT_DETAIL, ROW_TYPE_POSITION_SUMMARY, is_position_summary_row
-from pc_lib.etrade_ingest import classify_raw_subfolder
+from pc_lib.canonical import (
+    ROW_TYPE_LOT_DETAIL,
+    ROW_TYPE_POSITION_SUMMARY,
+    iso_date_acquired,
+    is_position_summary_row,
+)
+from pc_lib.etrade_ingest import classify_raw_subfolder, masked_account_from_label
 from pc_lib.etrade_rebuild import parse_portfolio_export
+from pc_lib.validation import market_value_reconciles, portfolio_cash_on_deposit
 
 from synthetic_fixtures import (
+    EXPECTED_CASH_DEPOSIT,
+    EXPECTED_NAV,
     EXPECTED_SYMBOL_MV,
     EXPECTED_TOTAL_MV,
     LEGACY_LOT_LEVEL_CSV,
     VIEW_SUMMARY_ALL_POSITIONS_CSV,
+    VIEW_SUMMARY_TWO_LINE_CASH_CSV,
 )
 
 
@@ -75,7 +84,10 @@ class ViewSummaryParseTests(unittest.TestCase):
         mv = symbol_market_values(self.parsed["positions"])
         self.assertEqual(mv, EXPECTED_SYMBOL_MV)
         self.assertEqual(total_market_value(self.parsed["positions"]), EXPECTED_TOTAL_MV)
-        self.assertEqual(self.parsed["reportedTotalMarketValue"], EXPECTED_TOTAL_MV)
+        self.assertEqual(self.parsed["reportedTotalMarketValue"], EXPECTED_NAV)
+        nav = EXPECTED_TOTAL_MV + portfolio_cash_on_deposit(self.parsed["cash"])
+        self.assertEqual(nav, EXPECTED_NAV)
+        self.assertTrue(market_value_reconciles(nav, EXPECTED_NAV))
         # Lot MV sums to parent MV for SYNTH1 (2000+3000) but must not be double-counted.
         synth1_lots = [
             float(r["MarketValue"])
@@ -91,6 +103,76 @@ class ViewSummaryParseTests(unittest.TestCase):
         self.assertNotIn("TOTAL", mv)
         cash_concepts = {r["CashConcept"] for r in self.parsed["cash"]}
         self.assertIn("PortfolioCashOnDeposit", cash_concepts)
+        self.assertEqual(portfolio_cash_on_deposit(self.parsed["cash"]), EXPECTED_CASH_DEPOSIT)
+
+
+class TwoLineCashAndMaskedLabelTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._ctx = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._ctx.name)
+        self.path = _write(self.tmp, "view-summary-two-line-cash.csv", VIEW_SUMMARY_TWO_LINE_CASH_CSV)
+        self.parsed = parse_portfolio_export(
+            self.path, "abc123", "data/raw/etrade/portfolio_lot_level/view-summary-two-line-cash.csv"
+        )
+
+    def tearDown(self) -> None:
+        self._ctx.cleanup()
+
+    def test_two_line_cash_populates_deposit_not_a_lot(self) -> None:
+        deposits = [
+            r for r in self.parsed["cash"] if r["CashConcept"] == "PortfolioCashOnDeposit"
+        ]
+        self.assertEqual(len(deposits), 1)
+        self.assertEqual(float(deposits[0]["Amount"]), EXPECTED_CASH_DEPOSIT)
+        lots = [r for r in self.parsed["positions"] if r["RowType"] == ROW_TYPE_LOT_DETAIL]
+        self.assertEqual(len(lots), 3)
+        self.assertNotIn("CASH", {r["Symbol"] for r in self.parsed["positions"]})
+        demo_lots = [r for r in lots if r["Symbol"] == "DEMOETF"]
+        self.assertEqual(demo_lots, [])
+        positions_mv = total_market_value(self.parsed["positions"])
+        self.assertEqual(positions_mv, EXPECTED_TOTAL_MV)
+        nav = positions_mv + portfolio_cash_on_deposit(self.parsed["cash"])
+        self.assertEqual(nav, EXPECTED_NAV)
+        self.assertEqual(self.parsed["reportedTotalMarketValue"], EXPECTED_NAV)
+        self.assertTrue(market_value_reconciles(nav, self.parsed["reportedTotalMarketValue"]))
+
+    def test_traditional_ira_hyphen_label_populates_masked_and_account_id(self) -> None:
+        accounts = self.parsed["accounts"]
+        self.assertEqual(len(accounts), 1)
+        self.assertEqual(accounts[0]["AccountLabel"], "Traditional IRA -9001")
+        self.assertEqual(accounts[0]["MaskedAccount"], "x9001")
+        self.assertEqual(accounts[0]["AccountId"], "MASKED_X9001")
+        for row in self.parsed["cash"]:
+            self.assertEqual(row["MaskedAccount"], "x9001")
+            self.assertEqual(row["AccountId"], "MASKED_X9001")
+        for row in self.parsed["positions"]:
+            self.assertEqual(row["MaskedAccount"], "x9001")
+            self.assertEqual(row["AccountId"], "MASKED_X9001")
+
+    def test_date_acquired_normalized_to_iso(self) -> None:
+        lots = [r for r in self.parsed["positions"] if r["RowType"] == ROW_TYPE_LOT_DETAIL]
+        dates = sorted(r["DateAcquired"] for r in lots)
+        self.assertEqual(dates, ["2020-09-01", "2021-01-10", "2022-03-15"])
+        for d in dates:
+            self.assertRegex(d, r"^\d{4}-\d{2}-\d{2}$")
+            self.assertNotRegex(d, r"/")
+
+
+class MaskedAccountLabelTests(unittest.TestCase):
+    def test_x_prefix_and_hyphen_four_digits(self) -> None:
+        self.assertEqual(masked_account_from_label("Traditional IRA - x9001"), "x9001")
+        self.assertEqual(masked_account_from_label("Traditional IRA -9001"), "x9001")
+        self.assertEqual(masked_account_from_label("Roth IRA -9002"), "x9002")
+        self.assertEqual(masked_account_from_label("Individual -9003"), "x9003")
+        self.assertEqual(masked_account_from_label("Demo Brokerage"), "")
+
+
+class DateAcquiredNormalizeTests(unittest.TestCase):
+    def test_mmddyyyy_to_iso(self) -> None:
+        self.assertEqual(iso_date_acquired("09/01/2020"), "2020-09-01")
+        self.assertEqual(iso_date_acquired("3/15/2022"), "2022-03-15")
+        self.assertEqual(iso_date_acquired("2020-09-01"), "2020-09-01")
+        self.assertEqual(iso_date_acquired(""), "")
 
 
 class CompactAsOfTests(unittest.TestCase):

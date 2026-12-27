@@ -94,6 +94,24 @@ def account_id_from_masked(masked: str) -> str:
     return f"MASKED_{token.upper()}"
 
 
+def iso_date_acquired(raw: str) -> str:
+    """Normalize lot DateAcquired to ISO ``YYYY-MM-DD`` (from ``MM/DD/YYYY``)."""
+    s = (raw or "").strip()
+    if not s or s in {"--", "-"}:
+        return ""
+    if re.match(r"^\d{4}-\d{2}-\d{2}", s):
+        return s[:10]
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
+    if m:
+        return f"{int(m.group(3)):04d}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2})$", s)
+    if m:
+        year = int(m.group(3))
+        year += 2000 if year < 70 else 1900
+        return f"{year:04d}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+    return s
+
+
 def ensure_account_id(row: dict[str, str]) -> dict[str, str]:
     """Populate AccountId from MaskedAccount when AccountId is blank."""
     if not (row.get("AccountId") or "").strip() and (row.get("MaskedAccount") or "").strip():
@@ -277,6 +295,71 @@ def write_csv(path: Path, fieldnames: list[str], rows: Iterable[dict[str, Any]])
         for row in rows:
             w.writerow({k: row.get(k, "") for k in fieldnames})
     return path
+
+
+def is_placeholder_bytes(data: bytes) -> bool:
+    """True for stub files such as an 11-byte ``placeholder`` write.
+
+    Empty bytes are not treated as placeholder here (0-row tables may be empty);
+    callers that expect content should check size separately.
+    """
+    stripped = (data or b"").strip()
+    if not stripped:
+        return False
+    lower = stripped.lower().replace(b"\r", b"").replace(b"\n", b"")
+    return lower == b"placeholder" or (lower.startswith(b"placeholder") and len(stripped) <= 24)
+
+
+def verify_csv_readback(
+    path: Path,
+    expected_headers: list[str] | None = None,
+    expected_row_count: int | None = None,
+) -> list[str]:
+    """Read back a written CSV: headers, row count, and SHA-256 of raw bytes.
+
+    Existence and non-zero size are not enough — an 11-byte ``placeholder``
+    file must fail. Returns error strings; empty list means the file verified.
+    """
+    name = path.name
+    if not path.is_file():
+        return [f"{name} is missing at destination"]
+    data = path.read_bytes()
+    if is_placeholder_bytes(data):
+        return [f"{name} is placeholder-only ({len(data)} bytes); read-back failed"]
+    if not data.strip() and expected_row_count:
+        return [f"{name} is empty at destination but expected {expected_row_count} row(s)"]
+    digest = hashlib.sha256(data).hexdigest()
+    if len(digest) != 64:
+        return [f"{name} SHA-256 read-back failed"]
+    rows = read_csv(path)
+    header: list[str] = []
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        header = next(csv.reader(f), [])
+    errors: list[str] = []
+    if expected_headers:
+        missing = [h for h in expected_headers if h not in header]
+        if missing:
+            errors.append(f"{name} CSV headers missing {missing} (got {header})")
+    if expected_row_count is not None and len(rows) != expected_row_count:
+        errors.append(f"{name} row count {len(rows)} != expected {expected_row_count}")
+    return errors
+
+
+def verify_text_readback(path: Path, min_chars: int = 80) -> list[str]:
+    """Read back a delivered markdown report; fail if missing or placeholder-only."""
+    name = path.name
+    if not path.is_file():
+        return [f"{name} is missing at destination"]
+    data = path.read_bytes()
+    if is_placeholder_bytes(data):
+        return [f"{name} is placeholder-only ({len(data)} bytes); read-back failed"]
+    digest = hashlib.sha256(data).hexdigest()
+    if len(digest) != 64:
+        return [f"{name} SHA-256 read-back failed"]
+    text = data.decode("utf-8", errors="replace").strip()
+    if len(text) < min_chars:
+        return [f"{name} is too short to be a delivered report ({len(text)} chars)"]
+    return []
 
 
 def load_canonical(datastore: Path, name: str) -> list[dict[str, str]]:

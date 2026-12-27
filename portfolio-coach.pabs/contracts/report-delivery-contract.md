@@ -66,6 +66,11 @@ Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portable
 
 ### Post-write persistence verification
 
-After writing canonical tables or a delivered report to remote/cloud storage (or any bound `{userDatastore}`), verify **every expected file exists at the destination with non-zero size**. A successful local write is not sufficient; confirm the remote copy.
+After writing canonical tables or a delivered report to remote/cloud storage (or any bound `{userDatastore}`), **read back** every expected destination file:
+
+- Canonical CSVs: headers match the contract schema, row count matches the rebuild, and SHA-256 of the destination bytes is a full 64-hex digest of that content.
+- Delivered `.md` report: SHA-256 of the destination bytes, and the file is a real report (not an 11-byte `placeholder` stub).
+
+Existence and non-zero size are **not** sufficient. Fail the run if any expected canonical table or delivered `.md` report is missing or placeholder-only.
 
 Even when the user asks to post results in chat, the delivered `.md` report **MUST** still be written to `{userDatastore}/reports/` whenever a writable `{userDatastore}` is bound, unless the user explicitly waives persistence.

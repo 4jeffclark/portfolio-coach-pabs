@@ -19,6 +19,8 @@ from pc_lib.canonical import (
     is_lot_detail_position_raw,
     is_position_summary_row,
     is_valid_ticker_symbol,
+    iso_date_acquired,
+    parse_float,
     write_csv,
 )
 from pc_lib.derived_cash import rebuild_derived_cash_tables
@@ -29,7 +31,7 @@ from pc_lib.etrade_ingest import (
     parse_export_title,
     parse_generated_at,
 )
-from pc_lib.validation import parse_reported_total
+from pc_lib.validation import parse_reported_total, portfolio_cash_on_deposit
 
 
 def _read_raw_rows(path: Path) -> tuple[str, list[list[str]]]:
@@ -493,6 +495,122 @@ def _is_lot_subrow_symbol(symbol: str) -> bool:
     return False
 
 
+def _is_money_cell(value: str) -> bool:
+    t = (value or "").strip().replace("$", "").replace(",", "")
+    t = t.replace("(", "-").replace(")", "").strip()
+    if not t or t in {"--", ".", "-"}:
+        return False
+    try:
+        float(t)
+        return True
+    except ValueError:
+        return False
+
+
+def _usable_nonzero_cash_amount(value: str) -> bool:
+    if not _is_money_cell(value):
+        return False
+    return parse_float(value) != 0.0
+
+
+def _cash_amount_from_row(row: list[str], holdings_idx: dict[str, int] | None) -> str:
+    if holdings_idx:
+        value = _cell(row, holdings_idx, "Value $", "Value")
+        if _is_money_cell(value):
+            return value
+    for cell in reversed(row):
+        if _is_money_cell(cell or ""):
+            return (cell or "").strip()
+    return ""
+
+
+def _followed_by_total_or_footer(rows: list[list[str]], j: int) -> bool:
+    k = j + 1
+    while k < len(rows) and not any((c or "").strip() for c in rows[k]):
+        k += 1
+    if k >= len(rows):
+        return True
+    first = (rows[k][0] or "").strip().upper()
+    joined = ",".join(rows[k]).upper()
+    return first in {"TOTAL", "TOTALS"} or first.startswith("GENERATED") or "GENERATED AT" in joined
+
+
+def _is_cash_continuation_row(
+    row: list[str],
+    holdings_idx: dict[str, int] | None,
+    first: str,
+) -> bool:
+    first_u = (first or "").strip().upper()
+    if first_u in {"TOTAL", "TOTALS", "CASH"} or first_u.startswith("GENERATED"):
+        return False
+    if is_valid_ticker_symbol(first_u):
+        return False
+    if _DATE_CELL_RE.match((first or "").strip()):
+        return False
+    if holdings_idx:
+        last_price = _cell(row, holdings_idx, "Last Price $", "Last Price")
+        if _DATE_CELL_RE.match(last_price):
+            return False
+        qty = _cell(row, holdings_idx, "Quantity", "Qty", "Qty #")
+        if qty and parse_float(qty) and not _cash_amount_from_row(row, holdings_idx):
+            return False
+    return bool(_cash_amount_from_row(row, holdings_idx))
+
+
+def _resolve_view_summary_cash_amount(
+    rows: list[list[str]],
+    i: int,
+    holdings_idx: dict[str, int] | None,
+    value_on_cash_row: str,
+) -> tuple[str, int | None]:
+    """Support single-line CASH and two-line CASH + next-line amount before TOTAL."""
+    if _usable_nonzero_cash_amount(value_on_cash_row):
+        return value_on_cash_row, None
+    j = i + 1
+    while j < len(rows) and not any((c or "").strip() for c in rows[j]):
+        j += 1
+    if j < len(rows):
+        nxt = rows[j]
+        first = (nxt[0] or "").strip()
+        if _is_cash_continuation_row(nxt, holdings_idx, first) and _followed_by_total_or_footer(rows, j):
+            amount = _cash_amount_from_row(nxt, holdings_idx)
+            return amount, j
+    if _is_money_cell(value_on_cash_row):
+        return value_on_cash_row, None
+    return "", None
+
+
+def _append_portfolio_cash(
+    cash: list[dict[str, str]],
+    *,
+    amount: str,
+    exported_at: str,
+    tz: str,
+    account_id: str,
+    masked: str,
+    label: str,
+    source_hash: str,
+    stored_path: str,
+) -> None:
+    cleaned = (amount or "0.00").replace("$", "").replace(",", "").strip() or "0.00"
+    cash.append(
+        ensure_account_id(
+            {
+                "AsOfLocal": exported_at,
+                "AsOfTimeZone": tz,
+                "AccountId": account_id,
+                "MaskedAccount": masked,
+                "AccountLabel": label,
+                "CashConcept": "PortfolioCashOnDeposit",
+                "Amount": cleaned,
+                "SourceExportType": "portfolio_view_summary",
+                "SourceHash": source_hash,
+                "RawStoredPath": stored_path,
+            }
+        )
+    )
+
+
 def _position_row(
     *,
     source_hash: str,
@@ -535,7 +653,7 @@ def _position_row(
         "Symbol": symbol,
         "Quantity": quantity,
         "LotCount": lot_count,
-        "DateAcquired": date_acquired,
+        "DateAcquired": iso_date_acquired(date_acquired),
         "Term": term,
         "CostBasis": cost_basis,
         "ULPrice": ul_price,
@@ -570,8 +688,11 @@ def _parse_view_summary_all_positions(
     parent_symbol = ""
     holdings_idx: dict[str, int] | None = None
     account_idx: dict[str, int] | None = None
+    skip_indices: set[int] = set()
 
-    for row in rows:
+    for i, row in enumerate(rows):
+        if i in skip_indices:
+            continue
         if not row or not any((c or "").strip() for c in row):
             continue
         first = (row[0] or "").strip()
@@ -659,23 +780,20 @@ def _parse_view_summary_all_positions(
 
         sym_u = symbol.strip().upper()
         if sym_u == "CASH":
-            if value and value not in {"--"}:
-                cash.append(
-                    ensure_account_id(
-                        {
-                            "AsOfLocal": exported_at,
-                            "AsOfTimeZone": tz,
-                            "AccountId": current_account_id,
-                            "MaskedAccount": current_masked,
-                            "AccountLabel": current_label,
-                            "CashConcept": "PortfolioCashOnDeposit",
-                            "Amount": value.replace("$", "").replace(",", ""),
-                            "SourceExportType": "portfolio_view_summary",
-                            "SourceHash": source_hash,
-                            "RawStoredPath": stored_path,
-                        }
-                    )
-                )
+            amount, extra_idx = _resolve_view_summary_cash_amount(rows, i, holdings_idx, value)
+            if extra_idx is not None:
+                skip_indices.add(extra_idx)
+            _append_portfolio_cash(
+                cash,
+                amount=amount,
+                exported_at=exported_at,
+                tz=tz,
+                account_id=current_account_id,
+                masked=current_masked,
+                label=current_label,
+                source_hash=source_hash,
+                stored_path=stored_path,
+            )
             continue
         if sym_u in {"TOTAL", "TOTALS"}:
             reported_total = parse_reported_total(value)
@@ -1013,10 +1131,12 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
                 if portfolio_parsed.get("asOfLocal") and not min_date:
                     min_date = portfolio_parsed["asOfLocal"][:10]
                     max_date = min_date
-                computed_mv = total_market_value(pos_rows)
+                positions_mv = total_market_value(pos_rows)
+                cash_deposit = portfolio_cash_on_deposit(portfolio_parsed["cash"])
+                computed_nav = positions_mv + cash_deposit
                 reported = portfolio_parsed.get("reportedTotalMarketValue")
                 if reported is not None:
-                    reported_totals.append((stored, computed_mv, float(reported)))
+                    reported_totals.append((stored, computed_nav, float(reported)))
 
             if row_count == "0":
                 zero_row_raw_paths.append(stored)

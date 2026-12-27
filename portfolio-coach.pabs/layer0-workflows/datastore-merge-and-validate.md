@@ -27,7 +27,7 @@ When the user supplies new exports, run `datastore-ingest` before analytic playb
 
 ## Post-write persistence verification
 
-After writing canonical tables (ingest) or a delivered report to remote/cloud storage, verify every expected file exists at the destination with non-zero size. Chat-only delivery does **not** waive writing `{userDatastore}/reports/<ReportBasename>/<ReportBasename>.md` when a writable `{userDatastore}` is bound unless the user explicitly waives persistence.
+After writing canonical tables (ingest) or a delivered report to remote/cloud storage, **read back** every expected file: CSV headers, exact row count, and SHA-256 of destination bytes. Existence and non-zero size are not enough (an 11-byte `placeholder` file must fail). Chat-only delivery does **not** waive writing `{userDatastore}/reports/<ReportBasename>/<ReportBasename>.md` when a writable `{userDatastore}` is bound unless the user explicitly waives persistence.
 
 ## Outputs
 

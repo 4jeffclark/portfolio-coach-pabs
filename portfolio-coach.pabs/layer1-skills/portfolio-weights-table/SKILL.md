@@ -15,6 +15,7 @@ metadata:
 1. Run `scripts/run.py` with `--datastore` and `--workspace` (plus playbook-specific flags)
 2. Read skill output CSVs and `ReportSectionFragments.json`
 3. Merge all scaffold output into the delivered report file per `contracts/report-delivery-contract.md` and the playbook output contract; extend narrative where scaffold
+4. Fail closed (`validationPass: false`) when upstream `SymbolWeights.csv` is empty or total market value is `$0`
 
 ## Scripts
 

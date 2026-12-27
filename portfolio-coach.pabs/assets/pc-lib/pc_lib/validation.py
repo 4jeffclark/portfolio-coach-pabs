@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import re
 from pc_lib.analytics import symbols_from_positions, total_market_value
 from pc_lib.canonical import parse_float
 
@@ -32,8 +33,34 @@ def market_value_reconciles(
     rel_tol: float = 0.001,
     abs_tol: float = 0.02,
 ) -> bool:
-    """True when computed MV matches an export-reported total within tolerance."""
+    """True when computed NAV (positions MV + PortfolioCashOnDeposit) matches TOTAL."""
     return abs(computed - reported) <= max(abs_tol, rel_tol * max(abs(reported), abs(computed), 1.0))
+
+
+def portfolio_cash_on_deposit(cash_rows: list[dict[str, str]]) -> float:
+    """Sum PortfolioCashOnDeposit only — do not add overlapping BP / withdraw fields."""
+    total = 0.0
+    for row in cash_rows:
+        if (row.get("CashConcept") or "") == "PortfolioCashOnDeposit":
+            total += parse_float(row.get("Amount"))
+    return total
+
+
+def raw_portfolio_has_cash_marker(raw_etrade: Path) -> bool:
+    """True when a portfolio raw export contains a CASH or Cash on Deposit row."""
+    folder = raw_etrade / "portfolio_lot_level"
+    if not folder.is_dir():
+        return False
+    for path in folder.iterdir():
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        if re.search(r"(?im)^CASH\b", text) or re.search(r"(?i)cash on deposit", text):
+            return True
+    return False
 
 
 def _raw_portfolio_present(raw_etrade: Path) -> bool:
@@ -52,9 +79,12 @@ def collect_fail_closed_errors(
     extra_zero_row_paths: list[str] | None = None,
     reported_totals: list[tuple[str, float, float]] | None = None,
     hash_drift: bool = False,
+    cash_rows: list[dict[str, str]] | None = None,
+    cash_expected: bool | None = None,
 ) -> list[str]:
     """Return explicit error reasons. Empty list means validation may still pass other checks."""
     errors: list[str] = []
+    cash_rows = cash_rows or []
 
     zero_row_paths = list(extra_zero_row_paths or [])
     for row in manifest_rows:
@@ -78,6 +108,22 @@ def collect_fail_closed_errors(
                 "required canonical file positions_lot_level.csv has 0 rows "
                 "while portfolio raw exports exist"
             )
+        expect_cash = raw_portfolio_has_cash_marker(raw_etrade) if cash_expected is None else cash_expected
+        if expect_cash:
+            cash_path = canonical / "cash.csv"
+            deposits = [
+                r for r in cash_rows if (r.get("CashConcept") or "") == "PortfolioCashOnDeposit"
+            ]
+            if not cash_path.is_file():
+                errors.append(
+                    "required canonical file cash.csv is missing while portfolio "
+                    "raw exports contain CASH"
+                )
+            elif not deposits:
+                errors.append(
+                    "cash.csv has no PortfolioCashOnDeposit rows while portfolio "
+                    "raw exports contain CASH"
+                )
 
     symbol_count = len(symbols_from_positions(positions))
     if positions or symbol_count:
@@ -93,8 +139,8 @@ def collect_fail_closed_errors(
             continue
         if not market_value_reconciles(computed, reported):
             errors.append(
-                f"computed MarketValue {computed:.2f} does not reconcile with "
-                f"export reported total {reported:.2f} ({label})"
+                f"computed NAV (positions MV + PortfolioCashOnDeposit) {computed:.2f} "
+                f"does not reconcile with export reported TOTAL {reported:.2f} ({label})"
             )
 
     if hash_drift:

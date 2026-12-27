@@ -6,13 +6,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pc_lib.canonical import ROW_TYPE_POSITION_SUMMARY, write_csv
+from pc_lib.canonical import (
+    ROW_TYPE_POSITION_SUMMARY,
+    is_placeholder_bytes,
+    read_csv,
+    verify_csv_readback,
+    verify_text_readback,
+    write_csv,
+)
 from pc_lib.cli import SkillArgs
 from pc_lib.etrade_rebuild import parse_portfolio_export, rebuild_canonical
 from pc_lib.skills import datastore_ingest, datastore_inventory
 from pc_lib.validation import collect_fail_closed_errors, validation_metrics
 
-from synthetic_fixtures import VIEW_SUMMARY_ALL_POSITIONS_CSV, VIEW_SUMMARY_EMPTY_HOLDINGS_CSV
+from synthetic_fixtures import (
+    VIEW_SUMMARY_ALL_POSITIONS_CSV,
+    VIEW_SUMMARY_EMPTY_HOLDINGS_CSV,
+    VIEW_SUMMARY_TWO_LINE_CASH_CSV,
+)
 
 
 def _layout_dirs(root: Path) -> tuple[Path, Path]:
@@ -203,7 +214,141 @@ class IngestInventoryFailClosedTests(unittest.TestCase):
             parsed = parse_portfolio_export(
                 raw / "portfolio_lot_level" / "view-summary.csv", "h", "p"
             )
-            self.assertEqual(parsed["reportedTotalMarketValue"], 12500.00)
+            self.assertEqual(parsed["reportedTotalMarketValue"], 15000.00)
+
+    def test_inventory_empty_cash_fails_when_raw_has_cash(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw, canon = _layout_dirs(root)
+            (raw / "portfolio_lot_level" / "view-summary.csv").write_text(
+                VIEW_SUMMARY_TWO_LINE_CASH_CSV, encoding="utf-8"
+            )
+            write_csv(
+                canon / "positions_lot_level.csv",
+                ["Symbol", "MarketValue", "RowType", "PositionRaw", "AsOfLocal", "RawStoredPath"],
+                [
+                    {
+                        "Symbol": "SYNTH1",
+                        "MarketValue": "5000.00",
+                        "RowType": ROW_TYPE_POSITION_SUMMARY,
+                        "PositionRaw": "SYNTH1 +50 Shares",
+                        "AsOfLocal": "2026-07-01",
+                        "RawStoredPath": "data/raw/etrade/portfolio_lot_level/view-summary.csv",
+                    }
+                ],
+            )
+            write_csv(canon / "accounts.csv", ["AccountId"], [])
+            write_csv(canon / "orders.csv", ["Symbol"], [])
+            write_csv(canon / "account_history.csv", ["AccountId"], [])
+            write_csv(canon / "balances.csv", ["AccountId"], [])
+            write_csv(canon / "cash.csv", ["AccountId", "CashConcept", "Amount"], [])
+            write_csv(
+                canon / "ingestion_manifest.csv",
+                ["ExportType", "SourceHash", "RawStoredPath", "OriginalFileName", "ExportTitle",
+                 "ExportedAtLocal", "ExportedAtTimeZone", "RowCount", "MinDate", "MaxDate", "RebuiltAtLocal"],
+                [{
+                    "ExportType": "portfolio_lot_level",
+                    "SourceHash": "deadbeef",
+                    "RawStoredPath": "data/raw/etrade/portfolio_lot_level/view-summary.csv",
+                    "OriginalFileName": "view-summary.csv",
+                    "ExportTitle": "Account Summary",
+                    "ExportedAtLocal": "2026-07-01 10:00:00",
+                    "ExportedAtTimeZone": "EST",
+                    "RowCount": "3",
+                    "MinDate": "2026-07-01",
+                    "MaxDate": "2026-07-01",
+                    "RebuiltAtLocal": "2026-07-01 10:00:00",
+                }],
+            )
+            ws = root / "workspace"
+            ws.mkdir()
+            result = datastore_inventory.run(SkillArgs(datastore=root, workspace=ws))
+            self.assertEqual(result.metrics["validationPass"], "False")
+            self.assertIn("PortfolioCashOnDeposit", result.metrics["validationErrors"])
+
+    def test_ingest_two_line_cash_recon_and_labels(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw, canon = _layout_dirs(root)
+            (raw / "portfolio_lot_level" / "view-summary.csv").write_text(
+                VIEW_SUMMARY_TWO_LINE_CASH_CSV, encoding="utf-8"
+            )
+            ws = root / "workspace"
+            ws.mkdir()
+            result = datastore_ingest.run(SkillArgs(datastore=root, workspace=ws))
+            self.assertEqual(result.metrics["validationPass"], "True", result.metrics.get("validationErrors"))
+            cash_rows = read_csv(canon / "cash.csv")
+            self.assertTrue(any(r["CashConcept"] == "PortfolioCashOnDeposit" for r in cash_rows))
+            self.assertTrue(all(r["MaskedAccount"] == "x9001" for r in cash_rows))
+            self.assertTrue(all(r["AccountId"] == "MASKED_X9001" for r in cash_rows))
+            pos_rows = read_csv(canon / "positions_lot_level.csv")
+            lots = [r for r in pos_rows if r.get("DateAcquired")]
+            self.assertTrue(lots)
+            for row in lots:
+                self.assertRegex(row["DateAcquired"], r"^\d{4}-\d{2}-\d{2}$")
+            self.assertTrue(all(r["AccountId"] == "MASKED_X9001" for r in pos_rows))
+            self.assertTrue(all(r["MaskedAccount"] == "x9001" for r in pos_rows))
+
+
+class CashExpectedAndPersistTests(unittest.TestCase):
+    def test_fail_closed_when_cash_expected_but_missing_deposits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            raw, canon = _layout_dirs(root)
+            (raw / "portfolio_lot_level" / "synth.csv").write_text(
+                "CASH\nTOTAL,100\n", encoding="utf-8"
+            )
+            write_csv(
+                canon / "positions_lot_level.csv",
+                ["Symbol", "MarketValue", "RowType", "PositionRaw"],
+                [
+                    {
+                        "Symbol": "SYNTH1",
+                        "MarketValue": "100.00",
+                        "RowType": ROW_TYPE_POSITION_SUMMARY,
+                        "PositionRaw": "SYNTH1 +1 Shares",
+                    }
+                ],
+            )
+            write_csv(canon / "cash.csv", ["CashConcept", "Amount"], [])
+            errors = collect_fail_closed_errors(
+                raw_etrade=raw,
+                canonical=canon,
+                positions=[
+                    {
+                        "Symbol": "SYNTH1",
+                        "MarketValue": "100.00",
+                        "RowType": ROW_TYPE_POSITION_SUMMARY,
+                        "PositionRaw": "SYNTH1 +1 Shares",
+                    }
+                ],
+                manifest_rows=[],
+                cash_rows=[],
+            )
+            self.assertTrue(any("PortfolioCashOnDeposit" in e for e in errors))
+
+    def test_placeholder_csv_and_report_fail_readback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            stub = root / "cash.csv"
+            stub.write_bytes(b"placeholder")
+            self.assertEqual(len(stub.read_bytes()), 11)
+            self.assertTrue(is_placeholder_bytes(stub.read_bytes()))
+            errors = verify_csv_readback(stub, ["CashConcept", "Amount"], 1)
+            self.assertTrue(any("placeholder-only" in e for e in errors))
+            report = root / "DatastoreIngest.md"
+            report.write_bytes(b"placeholder")
+            report_errors = verify_text_readback(report)
+            self.assertTrue(any("placeholder-only" in e for e in report_errors))
+
+    def test_good_csv_readback_checks_headers_rows_and_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = write_csv(
+                Path(td) / "cash.csv",
+                ["CashConcept", "Amount"],
+                [{"CashConcept": "PortfolioCashOnDeposit", "Amount": "2500.00"}],
+            )
+            self.assertEqual(verify_csv_readback(path, ["CashConcept", "Amount"], 1), [])
 
 
 if __name__ == "__main__":

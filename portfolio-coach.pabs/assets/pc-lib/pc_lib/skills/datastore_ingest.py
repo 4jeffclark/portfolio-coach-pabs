@@ -8,9 +8,11 @@ from pc_lib.analytics import mapping_universe
 from pc_lib.canonical import (
     ACCOUNT_HISTORY_DEDUP_KEYS,
     ORDER_DEDUP_KEYS,
+    POSITION_LOT_LEVEL_FIELDS,
     DatastoreLayoutError,
     load_canonical,
     validate_layout,
+    verify_csv_readback,
     work_dir,
     write_csv,
 )
@@ -82,6 +84,7 @@ def run(args: SkillArgs) -> SkillResult:
     orders = load_canonical(args.datastore, "orders.csv")
     history = load_canonical(args.datastore, "account_history.csv")
     positions_after = load_canonical(args.datastore, "positions_lot_level.csv")
+    cash_after = load_canonical(args.datastore, "cash.csv")
     position_rows_after = rebuild_stats.get("positionRows", len(positions_after))
     symbol_count_after = len(mapping_universe(positions_after, orders, None, None))
     symbol_count_delta = symbol_count_after - symbol_count_before
@@ -89,6 +92,16 @@ def run(args: SkillArgs) -> SkillResult:
     history_dedup = _dedup_violations(history, list(ACCOUNT_HISTORY_DEDUP_KEYS))
     range_start, range_end = _available_range(args.datastore)
     manifest_rows = load_canonical(args.datastore, "ingestion_manifest.csv")
+    persist_errors: list[str] = []
+    for path, headers, count in (
+        (layout.canonical / "positions_lot_level.csv", POSITION_LOT_LEVEL_FIELDS, int(rebuild_stats.get("positionRows", 0))),
+        (layout.canonical / "accounts.csv", ["AccountId", "MaskedAccount", "AccountLabel"], int(rebuild_stats.get("accountRows", 0))),
+        (layout.canonical / "cash.csv", ["CashConcept", "Amount", "MaskedAccount", "AccountId"], len(cash_after)),
+        (layout.canonical / "orders.csv", None, int(rebuild_stats.get("orderRows", 0))),
+        (layout.canonical / "account_history.csv", None, int(rebuild_stats.get("historyRows", 0))),
+        (layout.canonical / "ingestion_manifest.csv", None, int(rebuild_stats.get("manifestRows", 0))),
+    ):
+        persist_errors.extend(verify_csv_readback(path, headers, count))
     fail_closed = collect_fail_closed_errors(
         raw_etrade=layout.raw_etrade,
         canonical=layout.canonical,
@@ -96,7 +109,9 @@ def run(args: SkillArgs) -> SkillResult:
         manifest_rows=manifest_rows,
         extra_zero_row_paths=list(rebuild_stats.get("zeroRowRawPaths") or []),
         reported_totals=list(rebuild_stats.get("reportedTotals") or []),
+        cash_rows=cash_after,
     )
+    fail_closed.extend(persist_errors)
     val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
 
     merge_rows = staged or [{"OriginalFileName": "", "Action": "none", "Subfolder": "", "SourceHash": "", "StoredFileName": ""}]

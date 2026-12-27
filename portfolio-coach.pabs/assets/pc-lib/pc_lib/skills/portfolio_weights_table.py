@@ -50,6 +50,7 @@ def run(args: SkillArgs) -> SkillResult:
     end_mv = {r["Symbol"]: float(r.get("PeriodEndMV") or 0) for r in sym_weights}
     start_total = sum(start_mv.values())
     end_total = sum(end_mv.values())
+    empty_input = not sym_weights
     zero_mv = bool((start_mv or end_mv) and start_total == 0 and end_total == 0)
     rows = weights_table(start_mv, end_mv, bucket_fn, start_total, end_total)
     for row in rows:
@@ -90,6 +91,11 @@ def run(args: SkillArgs) -> SkillResult:
         },
     )
     messages = [f"Wrote {lens} exposure weights table"]
+    validation_pass = not empty_input and not zero_mv
+    if empty_input:
+        messages.append(
+            "Fail-closed: upstream SymbolWeights.csv is empty; cannot compute exposure weights."
+        )
     if zero_mv:
         messages.append(
             "Fail-closed: positions/symbols exist yet total MarketValue is 0; "
@@ -103,7 +109,8 @@ def run(args: SkillArgs) -> SkillResult:
             "rollupLens": lens,
             "rowCount": len(rows),
             "zeroMarketValue": zero_mv,
-            "validationPass": not zero_mv,
+            "emptyInput": empty_input,
+            "validationPass": validation_pass,
         },
         messages=messages,
     )

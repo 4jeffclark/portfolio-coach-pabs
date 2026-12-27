@@ -19,7 +19,32 @@ SYNTH2,25.00,0.10,0.40,200.0000,20.00,20.00,1000.00,25.00,5000.00
 ,01/10/2021,,,200.0000,20.00,,,1000.00,5000.00
 DEMOETF,50.00,0.00,0.00,50.0000,40.00,0.00,500.00,25.00,2500.00
 CASH,,,,,,,,,2500.00,
-TOTAL,,,,300.0000,,,,,12500.00,
+TOTAL,,,,300.0000,,,,,15000.00,
+
+Generated at Jul 01 2026 10:00 AM ET
+"""
+
+# Real E*TRADE quirk: CASH value cell is empty; PortfolioCashOnDeposit is the next
+# line immediately before TOTAL. Account label uses "<Type> -NNNN" (no x prefix).
+VIEW_SUMMARY_TWO_LINE_CASH_CSV = """Account Summary
+Account,Net Account Value,Total Gain $,Total Gain %,Day's Gain Unrealized $,Day's Gain Unrealized %,Available For Withdrawal,Cash Purchasing Power
+"Traditional IRA -9001",15000.00,2000.00,15.38,70.00,0.47,2500.00,2500.00
+
+View Summary - All Positions
+Filters applied:
+Symbol,Security type(s),Sort by,Sort order,
+,All,Symbol,Asc,
+
+Symbol,Last Price $,Change $,Change %,Quantity,Price Paid $,Day's Gain $,Total Gain $,Total Gain %,Value $
+SYNTH1,100.00,1.00,1.01,50.0000,90.00,50.00,500.00,11.11,5000.00
+,09/01/2020,,,20.0000,80.00,,,400.00,2000.00
+,03/15/2022,,,30.0000,96.67,,,100.00,3000.00
+SYNTH2,25.00,0.10,0.40,200.0000,20.00,20.00,1000.00,25.00,5000.00
+,01/10/2021,,,200.0000,20.00,,,1000.00,5000.00
+DEMOETF,50.00,0.00,0.00,50.0000,40.00,0.00,500.00,25.00,2500.00
+CASH,,,,,,,,,
+,,,,,,,,,2500.00
+TOTAL,,,,300.0000,,,,,15000.00,
 
 Generated at Jul 01 2026 10:00 AM ET
 """
@@ -55,3 +80,5 @@ EXPECTED_SYMBOL_MV = {
     "DEMOETF": 2500.00,
 }
 EXPECTED_TOTAL_MV = 12500.00
+EXPECTED_CASH_DEPOSIT = 2500.00
+EXPECTED_NAV = 15000.00

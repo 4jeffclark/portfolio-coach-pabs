@@ -138,8 +138,22 @@ def stage_inputs(datastore: Path, layout: ResolvedLayout) -> tuple[list[dict[str
 
 
 def masked_account_from_label(label: str) -> str:
-    m = re.search(r"x\d{4}", label)
-    return m.group(0) if m else ""
+    """Extract a masked account token from an E*TRADE account label.
+
+    Recognizes both ``xNNNN`` (``Traditional IRA - x9001``) and
+    ``<Account Type> -NNNN`` (``Traditional IRA -9001``, ``Roth IRA -9002``,
+    ``Individual -9003``). Returns canonical ``xNNNN`` so AccountId fallback
+    is ``MASKED_XNNNN``.
+    """
+    if not label:
+        return ""
+    m = re.search(r"[xX](\d{4})\b", label)
+    if m:
+        return f"x{m.group(1)}"
+    m = re.search(r"-(\d{4})\b", label)
+    if m:
+        return f"x{m.group(1)}"
+    return ""
 
 
 _GENERATED_AT_RE = re.compile(
