@@ -13,8 +13,9 @@ metadata:
 1. Run `scripts/run.py` with `--datastore` and `--workspace`
 2. Read `MergeLog.csv`, `Metrics.csv`, and `ReportSectionFragments.json`
 3. Merge all scaffold output into the delivered report file per `contracts/report-delivery-contract.md` and `contracts/datastore-ingest-report-artifact-contract.md`
-4. After writing canonical tables or the delivered report to remote/cloud storage, **read back** each expected file: CSV headers, exact row count, and SHA-256 of destination bytes. Existence and non-zero size are not enough (an 11-byte `placeholder` file must fail). Chat-only delivery does not waive `{userDatastore}/reports/` persistence unless explicitly waived.
-5. Treat `validationPass` as fail-closed: 0-row raw parses, missing required canonical files (for example `positions_lot_level.csv` when portfolio raw exports exist), empty `cash.csv` / missing `PortfolioCashOnDeposit` when the export contained `CASH`, `$0` market value on non-empty positions, and `TOTAL` not reconciling to positions MV + `PortfolioCashOnDeposit`.
+4. After writing canonical tables or the delivered report, **fresh-read** each expected file from remote `{userDatastore}` (never a local working copy). Require exact SHA-256 **and** byte-size equality versus local source. Record `PersistenceVerification.csv`. A 0-byte or mismatched remote file fails the run. Chat-only delivery does not waive `{userDatastore}/reports/` persistence unless explicitly waived.
+5. Separate `localValidationPass` from `persistenceVerified`. Overall `validationPass` requires **both** true. Fail closed on 0-row raw parses, missing required canonical files (for example `positions_lot_level.csv` when portfolio raw exports exist), empty `cash.csv` / missing `PortfolioCashOnDeposit` when the export contained `CASH`, `$0` market value on non-empty positions, and `TOTAL` not reconciling to positions MV + `PortfolioCashOnDeposit`.
+6. Empty `account_history.csv` and `balances.csv` are written with standard column headers and LF line endings. `ingestion_manifest.csv` `OriginalFileName` is the original upload name, not the staged timestamped name. Report `packVersion` and `packCommitSha`.
 
 ## Scripts
 

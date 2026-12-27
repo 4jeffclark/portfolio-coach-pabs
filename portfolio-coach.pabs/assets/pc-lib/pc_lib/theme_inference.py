@@ -83,8 +83,8 @@ def infer_theme_registry(
         if r.get("Symbol")
     }
     holdings_by_sym = {(r.get("Symbol") or "").upper(): r for r in holdings if r.get("Symbol")}
-    symbols = sorted(set(holdings_by_sym) | set(knowledge_by_sym))
     mv = symbol_mv or {}
+    symbols = sorted(set(holdings_by_sym) | set(knowledge_by_sym) | {s.upper() for s in mv})
     total_mv = sum(mv.values())
 
     theme_map: list[dict[str, str]] = []

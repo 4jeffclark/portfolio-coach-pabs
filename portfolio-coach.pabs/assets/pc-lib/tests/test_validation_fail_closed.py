@@ -161,6 +161,10 @@ class IngestInventoryFailClosedTests(unittest.TestCase):
             result = datastore_ingest.run(SkillArgs(datastore=root, workspace=ws))
             self.assertGreater(int(result.metrics["positionRowsAfter"]), 0)
             self.assertEqual(result.metrics["validationPass"], "True", result.metrics.get("validationErrors"))
+            self.assertEqual(result.metrics["localValidationPass"], "True")
+            self.assertEqual(result.metrics["persistenceVerified"], "True")
+            self.assertTrue(result.metrics.get("packVersion"))
+            self.assertTrue(result.metrics.get("packCommitSha"))
 
     def test_inventory_missing_positions_file_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -277,6 +281,7 @@ class IngestInventoryFailClosedTests(unittest.TestCase):
             ws.mkdir()
             result = datastore_ingest.run(SkillArgs(datastore=root, workspace=ws))
             self.assertEqual(result.metrics["validationPass"], "True", result.metrics.get("validationErrors"))
+            self.assertEqual(result.metrics["persistenceVerified"], "True")
             cash_rows = read_csv(canon / "cash.csv")
             self.assertTrue(any(r["CashConcept"] == "PortfolioCashOnDeposit" for r in cash_rows))
             self.assertTrue(all(r["MaskedAccount"] == "x9001" for r in cash_rows))
@@ -349,6 +354,14 @@ class CashExpectedAndPersistTests(unittest.TestCase):
                 [{"CashConcept": "PortfolioCashOnDeposit", "Amount": "2500.00"}],
             )
             self.assertEqual(verify_csv_readback(path, ["CashConcept", "Amount"], 1), [])
+            self.assertNotIn(b"\r\n", path.read_bytes())
+
+    def test_zero_byte_destination_fails_readback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "account_history.csv"
+            path.write_bytes(b"")
+            errors = verify_csv_readback(path, ["AccountId"], 0)
+            self.assertTrue(any("0 bytes" in e for e in errors))
 
 
 if __name__ == "__main__":

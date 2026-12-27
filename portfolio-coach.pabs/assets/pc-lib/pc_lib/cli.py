@@ -25,6 +25,7 @@ class SkillArgs:
     market_depth: str | None = None
     input_dir: Path | None = None
     evaluation: bool = False
+    auto_confirm: bool = False
 
 
 @dataclass
@@ -74,6 +75,12 @@ def build_parser(skill_id: str) -> argparse.ArgumentParser:
         default="false",
         help="evaluation overlay active",
     )
+    p.add_argument(
+        "--auto-confirm",
+        choices=("true", "false"),
+        default="false",
+        help="auto-confirm mapping handoffs (composition runner)",
+    )
     return p
 
 
@@ -93,12 +100,16 @@ def parse_args(skill_id: str, argv: list[str] | None = None) -> SkillArgs:
         market_depth=ns.market_depth,
         input_dir=ns.input_dir.expanduser().resolve() if ns.input_dir else None,
         evaluation=ns.evaluation == "true",
+        auto_confirm=ns.auto_confirm == "true",
     )
 
 
 def write_result(workspace: Path, skill_id: str, result: SkillResult) -> Path:
+    from pc_lib.pack_meta import pack_metadata
+
     workspace.mkdir(parents=True, exist_ok=True)
     result.skill = skill_id
+    result.metrics = {**pack_metadata(), **(result.metrics or {})}
     out = workspace / "skill-result.json"
     payload = result.to_dict()
     payload["completedAt"] = datetime.now(timezone.utc).isoformat()

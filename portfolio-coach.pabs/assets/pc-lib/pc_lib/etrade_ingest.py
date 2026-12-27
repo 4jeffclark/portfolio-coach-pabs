@@ -12,6 +12,20 @@ from pc_lib.canonical import ResolvedLayout, file_sha256
 
 RAW_SUBFOLDERS = ("account_history", "balances", "orders", "portfolio_lot_level")
 
+# Staged raw names: <YYYYMMDD-HHMMSS>-<12-hex>-<originalFileName>
+_STAGED_RAW_NAME = re.compile(r"^\d{8}-\d{6}-[0-9a-fA-F]{12}-(.+)$")
+
+
+def original_filename_from_stored(path: Path | str) -> str:
+    """Return the original upload name from a staged raw filename.
+
+    Staging writes ``<timestamp>-<hashPrefix>-<originalFileName>``. Rebuild must
+    record that original (e.g. ``PortfolioDownload7732.csv``), not the staged name.
+    """
+    name = path.name if isinstance(path, Path) else Path(str(path)).name
+    match = _STAGED_RAW_NAME.match(name)
+    return match.group(1) if match else name
+
 
 def full_file_sha256(path: Path) -> str:
     h = hashlib.sha256()

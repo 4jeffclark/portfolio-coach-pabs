@@ -26,12 +26,14 @@ Layer 1 agentskills.io skills — all **shipped** with `pc-lib` scaffold scripts
 
 | Skill | When |
 | --- | --- |
-| `holdings-standards-map` | `portfolio-composition-review` |
-| `holdings-map-confirmation` | `portfolio-composition-review` |
-| `theme-map-inference` | `rollupLens` theme or thesis |
-| `theme-map-confirmation` | `rollupLens` theme or thesis |
+| `holdings-standards-map` | `portfolio-composition-review` (ordered runner step 1) |
+| `holdings-map-confirmation` | `portfolio-composition-review` (step 2; auto-confirm via runner) |
+| `theme-map-inference` | `rollupLens` theme or thesis (step 3; fails closed without HoldingsMap) |
+| `theme-map-confirmation` | `rollupLens` theme or thesis (step 4) |
 | `thesis-registry-inference` | `rollupLens` thesis |
 | `thesis-registry-confirmation` | `rollupLens` thesis |
+
+Ordered runner: `python -m pc_lib.composition_runner` — see `layer3-playbooks/portfolio-composition-review/portfolio-composition-review.md`.
 
 ## Portfolio quantification
 

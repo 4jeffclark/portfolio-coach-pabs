@@ -7,15 +7,26 @@ import json
 from pc_lib.analytics import mapping_universe
 from pc_lib.canonical import (
     ACCOUNT_HISTORY_DEDUP_KEYS,
+    ACCOUNT_HISTORY_FIELDS,
+    ACCOUNTS_FIELDS,
+    BALANCES_FIELDS,
+    CASH_FIELDS,
+    INGESTION_MANIFEST_FIELDS,
     ORDER_DEDUP_KEYS,
+    ORDERS_FIELDS,
+    PERSISTENCE_COMPARE_FIELDS,
     POSITION_LOT_LEVEL_FIELDS,
     DatastoreLayoutError,
+    capture_csv_writes,
     load_canonical,
+    persistence_compare_row,
+    persistence_verified,
+    render_persistence_table,
     validate_layout,
-    verify_csv_readback,
     work_dir,
     write_csv,
 )
+from pc_lib.pack_meta import pack_metadata
 from pc_lib.cli import SkillArgs, SkillResult
 from pc_lib.etrade_ingest import stage_inputs
 from pc_lib.etrade_rebuild import rebuild_canonical
@@ -74,7 +85,8 @@ def run(args: SkillArgs) -> SkillResult:
     position_rows_before = len(positions_before)
     symbol_count_before = len(mapping_universe(positions_before, orders_before, None, None))
 
-    rebuild_stats = rebuild_canonical(args.datastore, layout)
+    with capture_csv_writes() as csv_writes:
+        rebuild_stats = rebuild_canonical(args.datastore, layout)
     messages.append(
         f"Rebuilt canonical tables at {rebuild_stats['rebuiltAtLocal']}: "
         f"{rebuild_stats['orderRows']} orders, {rebuild_stats['historyRows']} history rows, "
@@ -92,16 +104,6 @@ def run(args: SkillArgs) -> SkillResult:
     history_dedup = _dedup_violations(history, list(ACCOUNT_HISTORY_DEDUP_KEYS))
     range_start, range_end = _available_range(args.datastore)
     manifest_rows = load_canonical(args.datastore, "ingestion_manifest.csv")
-    persist_errors: list[str] = []
-    for path, headers, count in (
-        (layout.canonical / "positions_lot_level.csv", POSITION_LOT_LEVEL_FIELDS, int(rebuild_stats.get("positionRows", 0))),
-        (layout.canonical / "accounts.csv", ["AccountId", "MaskedAccount", "AccountLabel"], int(rebuild_stats.get("accountRows", 0))),
-        (layout.canonical / "cash.csv", ["CashConcept", "Amount", "MaskedAccount", "AccountId"], len(cash_after)),
-        (layout.canonical / "orders.csv", None, int(rebuild_stats.get("orderRows", 0))),
-        (layout.canonical / "account_history.csv", None, int(rebuild_stats.get("historyRows", 0))),
-        (layout.canonical / "ingestion_manifest.csv", None, int(rebuild_stats.get("manifestRows", 0))),
-    ):
-        persist_errors.extend(verify_csv_readback(path, headers, count))
     fail_closed = collect_fail_closed_errors(
         raw_etrade=layout.raw_etrade,
         canonical=layout.canonical,
@@ -111,8 +113,37 @@ def run(args: SkillArgs) -> SkillResult:
         reported_totals=list(rebuild_stats.get("reportedTotals") or []),
         cash_rows=cash_after,
     )
-    fail_closed.extend(persist_errors)
     val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
+    local_pass = val_metrics["validationPass"] == "True"
+
+    intended_by_path = {rec.path.resolve(): rec.data for rec in csv_writes}
+    persist_specs = (
+        (layout.canonical / "positions_lot_level.csv", POSITION_LOT_LEVEL_FIELDS, int(rebuild_stats.get("positionRows", 0))),
+        (layout.canonical / "accounts.csv", ACCOUNTS_FIELDS, int(rebuild_stats.get("accountRows", 0))),
+        (layout.canonical / "cash.csv", CASH_FIELDS, len(cash_after)),
+        (layout.canonical / "orders.csv", ORDERS_FIELDS, int(rebuild_stats.get("orderRows", 0))),
+        (layout.canonical / "account_history.csv", ACCOUNT_HISTORY_FIELDS, int(rebuild_stats.get("historyRows", 0))),
+        (layout.canonical / "balances.csv", BALANCES_FIELDS, int(rebuild_stats.get("balanceRows", 0))),
+        (layout.canonical / "ingestion_manifest.csv", INGESTION_MANIFEST_FIELDS, int(rebuild_stats.get("manifestRows", 0))),
+    )
+    persist_rows: list[dict[str, str]] = []
+    for path, headers, count in persist_specs:
+        persist_rows.append(
+            persistence_compare_row(
+                destination=path,
+                local_bytes=intended_by_path.get(path.resolve()),
+                expected_headers=headers,
+                expected_row_count=count,
+                kind="csv",
+            )
+        )
+    persist_ok = persistence_verified(persist_rows)
+    persist_errors = [r["Errors"] for r in persist_rows if r.get("Errors")]
+    if persist_errors:
+        fail_closed = list(fail_closed) + persist_errors
+        val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
+    overall_pass = local_pass and persist_ok
+    val_metrics["validationPass"] = str(overall_pass)
 
     merge_rows = staged or [{"OriginalFileName": "", "Action": "none", "Subfolder": "", "SourceHash": "", "StoredFileName": ""}]
     merge_path = write_csv(
@@ -139,12 +170,16 @@ def run(args: SkillArgs) -> SkillResult:
         "portfolioSymbolCountDelta": str(symbol_count_delta),
         "ordersDedupViolations": str(orders_dedup),
         "accountHistoryDedupViolations": str(history_dedup),
-        "validationPass": val_metrics["validationPass"],
+        "localValidationPass": str(local_pass),
+        "persistenceVerified": str(persist_ok),
+        "validationPass": str(overall_pass),
         "validationErrors": val_metrics["validationErrors"],
         "validationErrorCount": val_metrics["validationErrorCount"],
         "availableRangeStart": range_start,
         "availableRangeEnd": range_end,
+        **pack_metadata(),
     }
+    persist_path = write_csv(out / "PersistenceVerification.csv", PERSISTENCE_COMPARE_FIELDS, persist_rows)
     met_path = write_csv(out / "Metrics.csv", ["Metric", "Value"], [{"Metric": k, "Value": v} for k, v in metrics.items()])
 
     fragments = {
@@ -158,7 +193,10 @@ def run(args: SkillArgs) -> SkillResult:
             f"Canonical rebuild completed at **{rebuild_stats['rebuiltAtLocal']}**. "
             f"Order dedup violations: **{orders_dedup}**. "
             f"Account history dedup violations: **{history_dedup}**. "
-            f"Validation: **{'Pass' if metrics['validationPass'] == 'True' else 'Fail'}**. "
+            f"localValidationPass: **{'true' if local_pass else 'false'}**; "
+            f"persistenceVerified: **{'true' if persist_ok else 'false'}**; "
+            f"overall validationPass: **{'Pass' if overall_pass else 'Fail'}** "
+            f"(requires BOTH localValidationPass and persistenceVerified). "
             + (
                 f" Fail-closed reasons: {metrics['validationErrors']}."
                 if metrics.get("validationErrors")
@@ -167,6 +205,11 @@ def run(args: SkillArgs) -> SkillResult:
             + " "
             f"Portfolio symbol universe: **{symbol_count_before}** → **{symbol_count_after}** "
             f"(delta **{symbol_count_delta:+d}**; position rows **{position_rows_before}** → **{position_rows_after}**)."
+        ),
+        "section_persistence": (
+            "Destination read-back from `{userDatastore}` (fresh open; never a workspace "
+            "working copy). Exact SHA-256 and byte-size equality required.\n\n"
+            + render_persistence_table(persist_rows)
         ),
         "section4_available_range": (
             f"Available activity range after rebuild: **{range_start}** → **{range_end}** "
@@ -178,11 +221,20 @@ def run(args: SkillArgs) -> SkillResult:
 
     if val_metrics["validationErrors"]:
         messages.append(f"Validation failed (fail-closed): {val_metrics['validationErrors']}")
+    if not persist_ok:
+        messages.append(
+            "Persistence verification failed: destination SHA-256/byte-size did not match "
+            "local source. A 0-byte or mismatched remote file fails the run."
+        )
+    if not overall_pass:
+        messages.append(
+            "Overall pass requires localValidationPass AND persistenceVerified; run failed."
+        )
 
     return SkillResult(
         skill="datastore-ingest",
-        status="ok",
-        artifacts=[str(merge_path), str(met_path), str(frag_path)],
+        status="ok" if overall_pass else "error",
+        artifacts=[str(merge_path), str(met_path), str(frag_path), str(persist_path)],
         metrics=metrics,
         messages=messages,
     )

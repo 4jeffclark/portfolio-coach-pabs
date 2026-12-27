@@ -39,4 +39,8 @@ When `rollupLens` is `theme` or `thesis`, embed `ThemeCoverage.csv` summary and 
 
 ## Post-run verification
 
-Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/post-run-checklist.md).
+Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/post-run-checklist.md) and [`report-delivery-contract.md`](report-delivery-contract.md).
+
+Run mapping through the **ordered composition pipeline** (`python -m pc_lib.composition_runner` or the same sequence in one workspace). Do not skip confirmation handoffs. Read canonical inputs from the persisted remote `{userDatastore}` copy.
+
+Destination verification: fresh read-back from `{userDatastore}` with exact SHA-256 **and** byte-size equality versus local source. Embed the comparison table. Overall pass requires `localValidationPass` **and** `persistenceVerified`. Report metadata must include `packVersion` and `packCommitSha` (or `"unknown"`).

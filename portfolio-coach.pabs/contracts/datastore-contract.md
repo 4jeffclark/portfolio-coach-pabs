@@ -536,7 +536,9 @@ Before period selection or analysis, verify at minimum:
 
 State any validation failure, partial merge, or parser limitation explicitly before proceeding.
 
-After writing canonical tables to remote/cloud storage, **read back** every expected file: confirm CSV headers, exact row count, and SHA-256 of the destination bytes. Existence and non-zero size are not enough — an 11-byte `placeholder` file must fail the run. Fail if any expected canonical table is missing or placeholder-only.
+After writing canonical tables to remote/cloud storage, **fresh-read** every expected file from the actual remote `{userDatastore}` destination (never a local working copy). Confirm CSV headers, exact row count, **exact SHA-256 equality**, and **exact byte-size equality** versus the local source. Empty tables must be written with standard column headers and LF line endings (never a bare CRLF / 0-byte file). Existence and non-zero size are not enough — an 11-byte `placeholder` file or a 0-byte Drive write must fail the run. Record the local-vs-destination comparison table. Overall pass requires `localValidationPass` **and** `persistenceVerified`.
+
+`ingestion_manifest.csv` `OriginalFileName` is the original uploaded filename (for example `PortfolioDownload7732.csv`), not the timestamped staged name.
 
 ## Datastore-Aware Period Selection
 

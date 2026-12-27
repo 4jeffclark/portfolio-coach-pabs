@@ -49,7 +49,7 @@
     {
       "id": "datastore-merge-complete",
       "after": "datastore-merge-and-validate",
-      "description": "Session attachments merged or existing canonical validated"
+      "description": "Persisted remote {userDatastore} canonical tables read-back verified; do not trust a workspace copy or self-attested merge"
     },
     {
       "id": "inputs-resolved",

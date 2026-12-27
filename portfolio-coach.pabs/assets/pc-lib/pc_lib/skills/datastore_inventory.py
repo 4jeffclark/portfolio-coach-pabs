@@ -8,22 +8,34 @@ from pathlib import Path
 from pc_lib.analytics import snapshot_dates, total_market_value
 from pc_lib.canonical import (
     ACCOUNT_HISTORY_DEDUP_KEYS,
+    ACCOUNT_HISTORY_FIELDS,
+    ACCOUNTS_FIELDS,
+    BALANCES_FIELDS,
+    CASH_FIELDS,
     CONTENT_HASH_ALGO,
     CONTENT_HASH_NEWLINE_NORMALIZATION,
     DERIVED_CANONICAL_TABLES,
+    INGESTION_MANIFEST_FIELDS,
     ORDER_DEDUP_KEYS,
+    ORDERS_FIELDS,
+    PERSISTENCE_COMPARE_FIELDS,
+    POSITION_LOT_LEVEL_FIELDS,
     DatastoreLayoutError,
     canonical_dir,
     date_range_for_table,
     file_sha256,
     load_canonical,
+    persistence_compare_row,
+    persistence_verified,
     raw_dir,
     read_csv,
+    render_persistence_table,
     validate_layout,
     verify_csv_readback,
     work_dir,
     write_csv,
 )
+from pc_lib.pack_meta import pack_metadata
 from pc_lib.cli import SkillArgs, SkillResult
 from pc_lib.etrade_ingest import full_file_sha256
 from pc_lib.etrade_rebuild import parse_portfolio_export
@@ -430,10 +442,30 @@ def run(args: SkillArgs) -> SkillResult:
     not_in_manifest = sum(1 for row in drift_rows if row["DriftType"] == "disk_not_in_manifest")
     hash_mismatch = sum(1 for row in drift_rows if row["DriftType"] == "content_hash_mismatch")
     reported_totals = _canonical_reported_totals(raw, positions, cash_rows)
+    dest_header_specs = {
+        "positions_lot_level.csv": POSITION_LOT_LEVEL_FIELDS,
+        "cash.csv": CASH_FIELDS,
+        "accounts.csv": ACCOUNTS_FIELDS,
+        "ingestion_manifest.csv": INGESTION_MANIFEST_FIELDS,
+        "orders.csv": ORDERS_FIELDS,
+        "account_history.csv": ACCOUNT_HISTORY_FIELDS,
+        "balances.csv": BALANCES_FIELDS,
+    }
     persist_errors: list[str] = []
-    for name in ("positions_lot_level.csv", "cash.csv", "accounts.csv", "ingestion_manifest.csv"):
-        persist_errors.extend(verify_csv_readback(canon / name))
-    fail_closed = collect_fail_closed_errors(
+    persist_rows: list[dict[str, str]] = []
+    for name, headers in dest_header_specs.items():
+        dest = canon / name
+        persist_errors.extend(verify_csv_readback(dest, headers))
+        dest_bytes = dest.read_bytes() if dest.is_file() else b""
+        persist_rows.append(
+            persistence_compare_row(
+                destination=dest,
+                local_bytes=dest_bytes if dest_bytes else None,
+                expected_headers=headers,
+                kind="csv",
+            )
+        )
+    local_fail = collect_fail_closed_errors(
         raw_etrade=raw,
         canonical=canon,
         positions=positions,
@@ -442,8 +474,14 @@ def run(args: SkillArgs) -> SkillResult:
         cash_rows=cash_rows,
         reported_totals=reported_totals,
     )
+    local_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
+    local_pass = local_metrics["validationPass"] == "True"
+    persist_ok = persistence_verified(persist_rows) if persist_rows else False
+    fail_closed = list(local_fail)
     fail_closed.extend(persist_errors)
     val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
+    overall_pass = local_pass and persist_ok
+    val_metrics["validationPass"] = str(overall_pass)
 
     metrics: dict[str, str] = {
         "canonicalTableCount": str(sum(1 for n in canonical_tables if (canon / n).is_file())),
@@ -461,9 +499,12 @@ def run(args: SkillArgs) -> SkillResult:
         "manifestDriftPass": str(not drift_rows),
         "ordersDedupViolations": str(orders_dedup),
         "accountHistoryDedupViolations": str(history_dedup),
-        "validationPass": val_metrics["validationPass"],
+        "localValidationPass": str(local_pass),
+        "persistenceVerified": str(persist_ok),
+        "validationPass": str(overall_pass),
         "validationErrors": val_metrics["validationErrors"],
         "validationErrorCount": val_metrics["validationErrorCount"],
+        **pack_metadata(),
         "accountCount": str(len(accounts)),
         "positionSnapshotCount": str(pos_snap_count),
         "positionSnapshotDateMin": pos_snap_min,
@@ -509,19 +550,43 @@ def run(args: SkillArgs) -> SkillResult:
         ["DriftType", "RawStoredPath", "SourceHash", "ExportType", "Details"],
         drift_rows,
     )
+    persist_path = write_csv(
+        out / "PersistenceVerification.csv",
+        PERSISTENCE_COMPARE_FIELDS,
+        persist_rows,
+    )
 
     fragments = _build_section_fragments(layout.name, inventory_rows, coverage_rows, metrics, derived_inventory_rows)
+    fragments["section_persistence"] = (
+        "Validated persisted remote `{userDatastore}` canonical files "
+        f"(localValidationPass={local_pass}; persistenceVerified={persist_ok}). "
+        "Do not trust a workspace copy or a self-attested datastore-merge-complete gate.\n\n"
+        + render_persistence_table(persist_rows)
+    )
     frag_path = out / "ReportSectionFragments.json"
     frag_path.write_text(json.dumps(fragments, indent=2) + "\n", encoding="utf-8")
 
+    extra_msgs: list[str] = []
+    if val_metrics["validationErrors"]:
+        extra_msgs.append(f"Validation failed (fail-closed): {val_metrics['validationErrors']}")
+    if not persist_ok:
+        extra_msgs.append(
+            "Persistence verification failed on remote {userDatastore} canonical files."
+        )
+    if not overall_pass:
+        extra_msgs.append(
+            "Overall pass requires localValidationPass AND persistenceVerified; run failed."
+        )
+
     return SkillResult(
         skill="datastore-inventory",
-        status="ok",
-        artifacts=[str(inv_path), str(cov_path), str(met_path), str(drift_path), str(frag_path)],
+        status="ok" if overall_pass else "error",
+        artifacts=[
+            str(inv_path), str(cov_path), str(met_path), str(drift_path),
+            str(persist_path), str(frag_path),
+        ],
         metrics={k: v for k, v in metrics.items()},
-        messages=messages + drift_messages + (
-            [f"Validation failed (fail-closed): {val_metrics['validationErrors']}"]
-            if val_metrics["validationErrors"]
-            else []
-        ) + ["Wrote datastore inventory artifacts and report section fragments"],
+        messages=messages + drift_messages + extra_msgs + [
+            "Wrote datastore inventory artifacts and report section fragments"
+        ],
     )

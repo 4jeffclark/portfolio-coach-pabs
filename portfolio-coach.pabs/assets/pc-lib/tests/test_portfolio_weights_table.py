@@ -35,6 +35,7 @@ class EmptyWeightsInputTests(unittest.TestCase):
             result = portfolio_weights_table.run(
                 SkillArgs(datastore=datastore, workspace=workspace, rollup_lens="theme")
             )
+            self.assertEqual(result.status, "error")
             self.assertFalse(result.metrics["validationPass"])
             self.assertTrue(result.metrics["emptyInput"])
             self.assertTrue(any("empty" in m.lower() for m in result.messages))

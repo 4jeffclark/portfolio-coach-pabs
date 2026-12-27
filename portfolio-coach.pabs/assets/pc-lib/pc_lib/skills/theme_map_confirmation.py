@@ -16,8 +16,26 @@ from pc_lib.skills._skill_io import (
 def run(args: SkillArgs) -> SkillResult:
     out = skill_out(args, "theme-map-confirmation")
     src = args.input_dir or (args.workspace / "theme-map-inference")
+    map_path = src / "ThemeMap.csv"
+    if not map_path.is_file():
+        return SkillResult(
+            skill="theme-map-confirmation",
+            status="error",
+            messages=[
+                "Fail-closed: theme-map-inference/ThemeMap.csv is missing. "
+                "Run theme-map-inference before confirmation."
+            ],
+            metrics={"validationPass": False},
+        )
     reg = read_csv(src / "ThemeRegistry.csv")
-    tmap = read_csv(src / "ThemeMap.csv")
+    tmap = read_csv(map_path)
+    if not tmap:
+        return SkillResult(
+            skill="theme-map-confirmation",
+            status="error",
+            messages=["Fail-closed: inferred ThemeMap.csv is empty; nothing to confirm."],
+            metrics={"validationPass": False, "emptyInput": True},
+        )
     coverage = read_csv(src / "ThemeCoverage.csv")
     inference_log = read_csv(src / "InferenceLog.csv")
 
@@ -69,9 +87,13 @@ def run(args: SkillArgs) -> SkillResult:
 
     md = write_mapping_discovery(out / "MappingDiscovery.md", "Theme map confirmation", lines)
     frag = write_fragments(out / "ReportSectionFragments.json", {"theme_confirmation": "Theme map gate scaffold."})
+    auto = bool(args.auto_confirm)
     return SkillResult(
         skill="theme-map-confirmation",
         status="ok",
         artifacts=[str(reg_path), str(map_path), str(md), str(frag)],
-        messages=["Prepared theme map for confirmation gate"],
+        metrics={"symbolCount": len(tmap), "autoConfirmed": auto, "validationPass": True},
+        messages=[
+            "Auto-confirmed theme map" if auto else "Prepared theme map for confirmation gate"
+        ],
     )

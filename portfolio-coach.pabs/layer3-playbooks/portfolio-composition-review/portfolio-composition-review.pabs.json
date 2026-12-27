@@ -5,6 +5,14 @@
   "packId": "portfolio-coach",
   "version": "1.0.0",
   "description": "Portfolio composition and change review with configurable rollup lens.",
+  "workflowNotes": [
+    "Ordered composition pipeline (do not skip confirmation handoffs): holdings-standards-map -> holdings-map-confirmation -> theme-map-inference -> theme-map-confirmation -> period-weight-reconstruction -> portfolio-weights-table.",
+    "Run python -m pc_lib.composition_runner --datastore {userDatastore} --workspace {agentWorkspace} --auto-confirm true (or the same sequence in one workspace). See portfolio-composition-review.md.",
+    "theme-map-inference fails closed when holdings-map-confirmation/HoldingsMap.csv is missing or empty, or when held snapshot symbols are unmapped.",
+    "portfolio-weights-table fails closed when theme-map-confirmation/ThemeMap.csv is missing or empty or leaves held symbols unmapped (do not label 100% Unassigned).",
+    "Destination verification: fresh read-back from remote {userDatastore} (never a local working copy). Exact SHA-256 AND byte-size equality required. Overall pass requires localValidationPass AND persistenceVerified.",
+    "Downstream skills must read the persisted remote {userDatastore} canonical copy; do not trust a self-attested datastore-merge-complete gate."
+  ],
   "playbookReportId": "PortfolioCompositionReview",
   "defaultResolution": {
     "period": "requireExplicit"
@@ -131,7 +139,11 @@
     {
       "id": "datastore-merge-complete",
       "after": "datastore-merge-and-validate",
-      "description": "Canonical validated"
+      "description": "Persisted remote {userDatastore} canonical tables read-back verified (localValidationPass AND persistenceVerified); not a self-attested workspace copy"
+    },
+    {
+      "id": "composition-pipeline-ordered",
+      "description": "Ordered runner completed: holdings-standards-map -> holdings-map-confirmation -> theme-map-inference -> theme-map-confirmation -> period-weight-reconstruction -> portfolio-weights-table"
     },
     {
       "id": "inputs-resolved",
@@ -166,7 +178,7 @@
     {
       "id": "output-written",
       "after": "outputs",
-      "description": "Primary report written per output contract"
+      "description": "Primary report written per output contract; destination SHA-256 and byte-size match local source; localValidationPass and persistenceVerified both true"
     }
   ],
   "outputs": {

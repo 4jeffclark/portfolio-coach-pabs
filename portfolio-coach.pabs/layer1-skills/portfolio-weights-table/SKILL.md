@@ -12,10 +12,10 @@ metadata:
 
 ## Procedure
 
-1. Run `scripts/run.py` with `--datastore` and `--workspace` (plus playbook-specific flags)
+1. Run **after** `theme-map-confirmation` (theme lens) and `period-weight-reconstruction` in the same workspace. Prefer `python -m pc_lib.composition_runner`.
 2. Read skill output CSVs and `ReportSectionFragments.json`
 3. Merge all scaffold output into the delivered report file per `contracts/report-delivery-contract.md` and the playbook output contract; extend narrative where scaffold
-4. Fail closed (`validationPass: false`) when upstream `SymbolWeights.csv` is empty or total market value is `$0`
+4. Fail closed (`status: error`, `validationPass: false`) when upstream `SymbolWeights.csv` is empty, total market value is `$0`, or `theme-map-confirmation/ThemeMap.csv` is missing/empty or leaves held symbols unmapped (do not silently label 100% of market value `Unassigned` with HHI 1.0)
 
 ## Scripts
 

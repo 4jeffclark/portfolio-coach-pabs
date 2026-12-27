@@ -12,10 +12,11 @@ metadata:
 
 ## Procedure
 
-1. Run `scripts/run.py` with `--datastore` and `--workspace` after `holdings-map-confirmation`
-2. Skill loads `HoldingsMap.csv`, period-end positions for MV weighting, and optional `data/knowledge/themes/ThemeMapCurrent.csv`
-3. Read `ThemeRegistry.csv`, `ThemeMap.csv`, `ThemeCoverage.csv`, `InferenceLog.csv`, and `Metrics.csv`
-4. Merge scaffold output into the delivered report file per output contract
+1. Run **after** `holdings-map-confirmation` in the same workspace (prefer `python -m pc_lib.composition_runner` so confirmation is not skipped)
+2. Skill loads `holdings-map-confirmation/HoldingsMap.csv`, period-end positions for MV weighting, and optional `data/knowledge/themes/ThemeMapCurrent.csv`
+3. **Fail closed** (`status: error`) when `HoldingsMap.csv` is missing or empty, when held snapshot symbols are absent from the map, or when positions exist and 0 symbols are mapped. Do not return `status=ok` with 0 themes.
+4. Read `ThemeRegistry.csv`, `ThemeMap.csv`, `ThemeCoverage.csv`, `InferenceLog.csv`, and `Metrics.csv`
+5. Merge scaffold output into the delivered report file per output contract. Include `packVersion` and `packCommitSha`.
 
 ## Scripts
 

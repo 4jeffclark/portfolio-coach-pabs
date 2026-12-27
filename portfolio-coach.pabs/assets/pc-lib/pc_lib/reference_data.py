@@ -8,25 +8,53 @@ from pathlib import Path
 from typing import Any
 
 
+class ReferenceDataError(Exception):
+    """Raised when a required reference catalog is missing or unreadable."""
+
+
 def assets_dir() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _load_json(*parts: str) -> Any:
+def _load_json(*parts: str, required: bool = False) -> Any:
     path = assets_dir() / Path(*parts)
+    empty: dict | list = {} if str(parts[-1]).endswith(".json") else []
     if not path.exists():
-        return {} if parts[-1].endswith(".json") else []
-    return json.loads(path.read_text(encoding="utf-8"))
+        if required:
+            raise ReferenceDataError(
+                f"Required reference catalog is missing: {path} "
+                f"(expected under assets/{'/'.join(parts)})"
+            )
+        return empty
+    try:
+        text = path.read_text(encoding="utf-8")
+        return json.loads(text)
+    except (OSError, json.JSONDecodeError) as exc:
+        if required:
+            raise ReferenceDataError(
+                f"Required reference catalog is unreadable: {path}: {exc}"
+            ) from exc
+        return empty
 
 
 @lru_cache(maxsize=1)
 def etf_catalog() -> dict[str, dict[str, str]]:
-    return _load_json("reference", "etf_catalog.json")
+    data = _load_json("reference", "etf_catalog.json", required=True)
+    if not isinstance(data, dict) or not data:
+        raise ReferenceDataError(
+            "Required reference catalog assets/reference/etf_catalog.json is empty or not an object"
+        )
+    return data
 
 
 @lru_cache(maxsize=1)
 def equity_gics_seed() -> dict[str, dict[str, str]]:
-    return _load_json("reference", "equity_gics_seed.json")
+    data = _load_json("reference", "equity_gics_seed.json", required=True)
+    if not isinstance(data, dict) or not data:
+        raise ReferenceDataError(
+            "Required reference catalog assets/reference/equity_gics_seed.json is empty or not an object"
+        )
+    return data
 
 
 @lru_cache(maxsize=1)

@@ -10,7 +10,13 @@ from typing import Any
 
 from pc_lib.analytics import total_market_value
 from pc_lib.canonical import (
+    ACCOUNT_HISTORY_FIELDS,
+    ACCOUNTS_FIELDS,
+    BALANCES_FIELDS,
+    CASH_FIELDS,
+    INGESTION_MANIFEST_FIELDS,
     ORDER_DEDUP_KEYS,
+    ORDERS_FIELDS,
     POSITION_LOT_LEVEL_FIELDS,
     ROW_TYPE_LOT_DETAIL,
     ROW_TYPE_POSITION_SUMMARY,
@@ -28,6 +34,7 @@ from pc_lib.etrade_ingest import (
     RAW_SUBFOLDERS,
     full_file_sha256,
     masked_account_from_label,
+    original_filename_from_stored,
     parse_export_title,
     parse_generated_at,
 )
@@ -1149,7 +1156,7 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
                     "ExportType": export_type.replace("portfolio_lot_level", "portfolio_lot_level"),
                     "SourceHash": source_hash,
                     "RawStoredPath": stored,
-                    "OriginalFileName": path.name,
+                    "OriginalFileName": original_filename_from_stored(path),
                     "ExportTitle": title,
                     "ExportedAtLocal": exported_at,
                     "ExportedAtTimeZone": tz,
@@ -1243,38 +1250,27 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
 
     write_csv(
         canon / "orders.csv",
-        list(merged_orders[0].keys()) if merged_orders else [
-            "SourceHash", "RawStoredPath", "ExportedAtLocal", "ExportedAtTimeZone",
-            "AccountId", "MaskedAccount", "AccountLabel", "Symbol", "Status", "Side",
-            "PositionEffect", "Quantity", "OrderType", "OrderPrice", "Fill", "FillQuantity",
-            "FillPrice", "Market", "Time", "Date", "Description",
-        ],
+        ORDERS_FIELDS,
         merged_orders,
     )
     write_csv(
         canon / "account_history.csv",
-        list(merged_history[0].keys()) if merged_history else [],
+        ACCOUNT_HISTORY_FIELDS,
         merged_history,
     )
     write_csv(
         canon / "accounts.csv",
-        list(next(iter(all_accounts.values())).keys()) if all_accounts else [
-            "AccountId", "MaskedAccount", "AccountLabel", "AccountType", "FirstName",
-            "LastName", "SourceExportType", "SourceHash", "AsOfLocal", "AsOfTimeZone",
-        ],
+        ACCOUNTS_FIELDS,
         list(all_accounts.values()),
     )
     write_csv(
         canon / "balances.csv",
-        list(all_balances[0].keys()) if all_balances else [],
+        BALANCES_FIELDS,
         all_balances,
     )
     write_csv(
         canon / "cash.csv",
-        list(all_cash[0].keys()) if all_cash else [
-            "AsOfLocal", "AsOfTimeZone", "AccountId", "MaskedAccount", "AccountLabel",
-            "CashConcept", "Amount", "SourceExportType", "SourceHash", "RawStoredPath",
-        ],
+        CASH_FIELDS,
         all_cash,
     )
     write_csv(
@@ -1284,10 +1280,7 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
     )
     write_csv(
         canon / "ingestion_manifest.csv",
-        [
-            "ExportType", "SourceHash", "RawStoredPath", "OriginalFileName", "ExportTitle",
-            "ExportedAtLocal", "ExportedAtTimeZone", "RowCount", "MinDate", "MaxDate", "RebuiltAtLocal",
-        ],
+        INGESTION_MANIFEST_FIELDS,
         manifest_rows,
     )
 

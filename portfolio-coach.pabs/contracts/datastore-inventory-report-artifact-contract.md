@@ -31,7 +31,7 @@ Example folder and delivered file:
 
 Merge into the delivered file; do not copy to the report folder:
 
-- `DataStoreInventory.csv`, `AccountCoverage.csv`, `Metrics.csv`, `RawManifestDrift.csv`
+- `DataStoreInventory.csv`, `AccountCoverage.csv`, `Metrics.csv`, `RawManifestDrift.csv`, `PersistenceVerification.csv`
 - `ReportSectionFragments.json`
 - When `evaluation: true`: scorecard and exit-interview scaffold content from evaluation skills
 
@@ -49,4 +49,4 @@ Core skill outputs are **scaffold**; the agent synthesizes narrative using fragm
 
 ## Post-run verification
 
-Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/post-run-checklist.md).
+Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/post-run-checklist.md) and [`report-delivery-contract.md`](report-delivery-contract.md). Inventory **must** read and validate the persisted remote `{userDatastore}` canonical copy — do not trust a workspace working copy or a self-attested `datastore-merge-complete` gate. Fresh destination read-back requires exact SHA-256 and byte-size checks; overall pass requires `localValidationPass` **and** `persistenceVerified`. Embed the comparison table. Report `packVersion` and `packCommitSha`.

@@ -66,11 +66,24 @@ Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portable
 
 ### Post-write persistence verification
 
-After writing canonical tables or a delivered report to remote/cloud storage (or any bound `{userDatastore}`), **read back** every expected destination file:
+After writing canonical tables or a delivered report, **fresh-read** every expected file from the **actual remote `{userDatastore}` destination**. Never attest persistence from a local working copy, a workspace snapshot, or a self-attested `datastore-merge-complete` gate.
 
-- Canonical CSVs: headers match the contract schema, row count matches the rebuild, and SHA-256 of the destination bytes is a full 64-hex digest of that content.
-- Delivered `.md` report: SHA-256 of the destination bytes, and the file is a real report (not an 11-byte `placeholder` stub).
+For every written canonical CSV and the delivered `.md` report:
 
-Existence and non-zero size are **not** sufficient. Fail the run if any expected canonical table or delivered `.md` report is missing or placeholder-only.
+1. Re-open the destination path under `{userDatastore}` (new file handle; do not reuse the write buffer).
+2. Require **exact SHA-256 equality AND exact byte-size equality** between the local source bytes and the freshly read destination bytes.
+3. Reject 0-byte destinations, placeholder-only stubs (for example an 11-byte `placeholder` file), missing files, and headerless CSVs. Empty tables must still contain the contract column headers (LF line endings).
+4. Record the local-vs-destination byte-size and SHA-256 comparison table in the delivered report (`PersistenceVerification.csv` / report persistence section).
+
+Separate flags:
+
+| Flag | Meaning |
+| --- | --- |
+| `localValidationPass` | Schema, row counts, and fail-closed business rules on the intended write |
+| `persistenceVerified` | Fresh destination read-back matched local source (SHA-256 and byte size) for every expected file |
+
+**Overall pass requires BOTH `true`.** A 0-byte or mismatched remote file must fail the run loudly (`validationPass: false`, skill `status: error`).
+
+Downstream playbooks (`datastore-inventory`, `portfolio-composition-review`, and others) **must** read and validate the persisted remote `{userDatastore}` copy. They must not trust an unverified local copy or a self-attested `datastore-merge-complete` gate.
 
 Even when the user asks to post results in chat, the delivered `.md` report **MUST** still be written to `{userDatastore}/reports/` whenever a writable `{userDatastore}` is bound, unless the user explicitly waives persistence.

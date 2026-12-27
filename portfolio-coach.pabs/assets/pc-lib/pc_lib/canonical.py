@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
+import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 
 STANDARD_CANONICAL = Path("data") / "canonical"
@@ -47,6 +50,132 @@ ORDER_DEDUP_KEYS = ("Symbol", "Status", "Fill", "Description", "Time", "AccountI
 ACCOUNT_HISTORY_DEDUP_KEYS = (
     "AccountId", "ActivityDateTime", "ActivityType", "Description", "Amount", "Fee", "Commission",
 )
+
+# Canonical writers always emit LF so Drive LF-normalization cannot drift SHA-256.
+CSV_LINE_TERMINATOR = "\n"
+
+ACCOUNT_HISTORY_FIELDS = [
+    "SourceHash",
+    "RawStoredPath",
+    "ExportedAtLocal",
+    "ExportedAtTimeZone",
+    "ActivityDateTime",
+    "ActivityDate",
+    "ActivityType",
+    "AccountId",
+    "MaskedAccount",
+    "AccountLabel",
+    "Description",
+    "Symbol",
+    "Quantity",
+    "Price",
+    "OrderNumber",
+    "Fee",
+    "Commission",
+    "Amount",
+    "CashActivityClass",
+    "IsTradeCashEffect",
+    "IsEconomicCashFlow",
+    "IsSweep",
+    "IsTransfer",
+    "IsDividendOrInterest",
+]
+
+BALANCES_FIELDS = [
+    "AsOfLocal",
+    "AsOfTimeZone",
+    "AccountId",
+    "MaskedAccount",
+    "AccountLabel",
+    "AccountType",
+    "LiveAccountValue",
+    "CashAvailToWithdraw",
+    "CashBuyingPower",
+    "MarginBuyingPower",
+    "TodaysTradingGain",
+    "YtdTradingGain",
+    "NetCalls",
+    "SourceHash",
+    "RawStoredPath",
+]
+
+ACCOUNTS_FIELDS = [
+    "AccountId",
+    "MaskedAccount",
+    "AccountLabel",
+    "AccountType",
+    "FirstName",
+    "LastName",
+    "SourceExportType",
+    "SourceHash",
+    "AsOfLocal",
+    "AsOfTimeZone",
+]
+
+ORDERS_FIELDS = [
+    "SourceHash",
+    "RawStoredPath",
+    "ExportedAtLocal",
+    "ExportedAtTimeZone",
+    "AccountId",
+    "MaskedAccount",
+    "AccountLabel",
+    "Symbol",
+    "Status",
+    "Side",
+    "PositionEffect",
+    "Quantity",
+    "OrderType",
+    "OrderPrice",
+    "Fill",
+    "FillQuantity",
+    "FillPrice",
+    "Market",
+    "Time",
+    "Date",
+    "Description",
+]
+
+CASH_FIELDS = [
+    "AsOfLocal",
+    "AsOfTimeZone",
+    "AccountId",
+    "MaskedAccount",
+    "AccountLabel",
+    "CashConcept",
+    "Amount",
+    "SourceExportType",
+    "SourceHash",
+    "RawStoredPath",
+]
+
+INGESTION_MANIFEST_FIELDS = [
+    "ExportType",
+    "SourceHash",
+    "RawStoredPath",
+    "OriginalFileName",
+    "ExportTitle",
+    "ExportedAtLocal",
+    "ExportedAtTimeZone",
+    "RowCount",
+    "MinDate",
+    "MaxDate",
+    "RebuiltAtLocal",
+]
+
+PERSISTENCE_COMPARE_FIELDS = [
+    "Name",
+    "LocalPath",
+    "DestinationPath",
+    "LocalBytes",
+    "DestinationBytes",
+    "LocalSha256",
+    "DestinationSha256",
+    "SizeMatch",
+    "HashMatch",
+    "Verified",
+    "Errors",
+]
 
 # Canonical positions_lot_level.csv columns. RowType marks parent summaries vs lot sub-rows.
 POSITION_LOT_LEVEL_FIELDS = [
@@ -287,13 +416,65 @@ def read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(f))
 
 
+def serialize_csv(fieldnames: list[str], rows: Iterable[dict[str, Any]]) -> bytes:
+    """Serialize a canonical CSV as UTF-8 with LF line endings (no BOM, no CRLF)."""
+    if not fieldnames:
+        raise ValueError(
+            "canonical CSV writers require column headers; empty fieldnames are not allowed"
+        )
+    buf = io.StringIO()
+    w = csv.DictWriter(
+        buf,
+        fieldnames=fieldnames,
+        extrasaction="ignore",
+        lineterminator=CSV_LINE_TERMINATOR,
+    )
+    w.writeheader()
+    for row in rows:
+        w.writerow({k: row.get(k, "") for k in fieldnames})
+    return buf.getvalue().encode("utf-8")
+
+
+@dataclass
+class CsvWriteRecord:
+    path: Path
+    data: bytes
+
+
+_WRITE_CAPTURE: list[CsvWriteRecord] | None = None
+
+
+@contextmanager
+def capture_csv_writes() -> Iterator[list[CsvWriteRecord]]:
+    """Record intended CSV bytes from write_csv (in-memory source, not dest re-read)."""
+    global _WRITE_CAPTURE
+    bucket: list[CsvWriteRecord] = []
+    prev = _WRITE_CAPTURE
+    _WRITE_CAPTURE = bucket
+    try:
+        yield bucket
+    finally:
+        _WRITE_CAPTURE = prev
+
+
 def write_csv(path: Path, fieldnames: list[str], rows: Iterable[dict[str, Any]]) -> Path:
+    """Write a canonical CSV with explicit LF line endings and fsync.
+
+    Intended bytes are captured when ``capture_csv_writes`` is active so
+    destination read-back can compare against the local source, not a
+    working-copy stand-in for `{userDatastore}`.
+    """
+    data = serialize_csv(fieldnames, rows)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-        w.writeheader()
-        for row in rows:
-            w.writerow({k: row.get(k, "") for k in fieldnames})
+    with path.open("wb") as f:
+        f.write(data)
+        f.flush()
+        try:
+            os.fsync(f.fileno())
+        except OSError:
+            pass
+    if _WRITE_CAPTURE is not None:
+        _WRITE_CAPTURE.append(CsvWriteRecord(path=path, data=data))
     return path
 
 
@@ -310,25 +491,38 @@ def is_placeholder_bytes(data: bytes) -> bool:
     return lower == b"placeholder" or (lower.startswith(b"placeholder") and len(stripped) <= 24)
 
 
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def file_sha256_hex(path: Path) -> str:
+    if not path.is_file():
+        return ""
+    return sha256_hex(path.read_bytes())
+
+
 def verify_csv_readback(
     path: Path,
     expected_headers: list[str] | None = None,
     expected_row_count: int | None = None,
 ) -> list[str]:
-    """Read back a written CSV: headers, row count, and SHA-256 of raw bytes.
+    """Fresh-read a destination CSV: headers, row count, and SHA-256 of raw bytes.
 
     Existence and non-zero size are not enough — an 11-byte ``placeholder``
-    file must fail. Returns error strings; empty list means the file verified.
+    file or a 0-byte Drive write must fail. Empty tables still require headers.
+    Returns error strings; empty list means the file verified.
     """
     name = path.name
     if not path.is_file():
         return [f"{name} is missing at destination"]
     data = path.read_bytes()
+    if not data:
+        return [f"{name} is 0 bytes at destination; expected at least CSV headers"]
     if is_placeholder_bytes(data):
         return [f"{name} is placeholder-only ({len(data)} bytes); read-back failed"]
     if not data.strip() and expected_row_count:
         return [f"{name} is empty at destination but expected {expected_row_count} row(s)"]
-    digest = hashlib.sha256(data).hexdigest()
+    digest = sha256_hex(data)
     if len(digest) != 64:
         return [f"{name} SHA-256 read-back failed"]
     rows = read_csv(path)
@@ -351,15 +545,124 @@ def verify_text_readback(path: Path, min_chars: int = 80) -> list[str]:
     if not path.is_file():
         return [f"{name} is missing at destination"]
     data = path.read_bytes()
+    if not data:
+        return [f"{name} is 0 bytes at destination"]
     if is_placeholder_bytes(data):
         return [f"{name} is placeholder-only ({len(data)} bytes); read-back failed"]
-    digest = hashlib.sha256(data).hexdigest()
+    digest = sha256_hex(data)
     if len(digest) != 64:
         return [f"{name} SHA-256 read-back failed"]
     text = data.decode("utf-8", errors="replace").strip()
     if len(text) < min_chars:
         return [f"{name} is too short to be a delivered report ({len(text)} chars)"]
     return []
+
+
+def _fresh_destination_bytes(path: Path) -> bytes:
+    """Re-open the destination path and read bytes. Never reuse a write buffer."""
+    with path.open("rb") as f:
+        return f.read()
+
+
+def persistence_compare_row(
+    *,
+    destination: Path,
+    local_source: Path | None = None,
+    local_bytes: bytes | None = None,
+    expected_headers: list[str] | None = None,
+    expected_row_count: int | None = None,
+    kind: str = "csv",
+    min_chars: int = 80,
+) -> dict[str, str]:
+    """Compare local source bytes to a freshly read destination file.
+
+    Destination must be the bound ``{userDatastore}`` path, never a workspace
+    working copy used as a stand-in for persistence. Overall pass requires
+    exact SHA-256 equality AND exact byte-size equality.
+    """
+    name = destination.name
+    errors: list[str] = []
+    if local_bytes is None:
+        if local_source is None or not local_source.is_file():
+            errors.append(f"{name} local source is missing; cannot verify destination read-back")
+            local_bytes = b""
+        else:
+            local_bytes = local_source.read_bytes()
+    dest_bytes = b""
+    if not destination.is_file():
+        errors.append(f"{name} is missing at destination")
+    else:
+        dest_bytes = _fresh_destination_bytes(destination)
+        if destination.resolve() == (local_source.resolve() if local_source else destination.resolve()) and local_source is not None:
+            # Same path: still require a second fresh read so a 0-byte remote
+            # is not attested from an in-memory write buffer.
+            dest_bytes = _fresh_destination_bytes(destination)
+        if not dest_bytes:
+            errors.append(f"{name} is 0 bytes at destination")
+        if is_placeholder_bytes(dest_bytes):
+            errors.append(f"{name} is placeholder-only ({len(dest_bytes)} bytes) at destination")
+        if kind == "csv":
+            errors.extend(
+                verify_csv_readback(destination, expected_headers, expected_row_count)
+            )
+        else:
+            errors.extend(verify_text_readback(destination, min_chars=min_chars))
+    local_digest = sha256_hex(local_bytes) if local_bytes else ""
+    dest_digest = sha256_hex(dest_bytes) if dest_bytes else ""
+    size_match = len(local_bytes) == len(dest_bytes) and len(dest_bytes) > 0
+    hash_match = bool(local_digest) and local_digest == dest_digest and len(dest_digest) == 64
+    if dest_bytes and not size_match:
+        errors.append(
+            f"{name} byte-size mismatch: local {len(local_bytes)} != destination {len(dest_bytes)}"
+        )
+    if dest_bytes and not hash_match:
+        errors.append(
+            f"{name} SHA-256 mismatch: local {local_digest or '(empty)'} != destination {dest_digest or '(empty)'}"
+        )
+    # Dedup errors that verify_csv_readback already reported for the same dest.
+    uniq: list[str] = []
+    seen: set[str] = set()
+    for err in errors:
+        if err not in seen:
+            seen.add(err)
+            uniq.append(err)
+    verified = not uniq and size_match and hash_match
+    return {
+        "Name": name,
+        "LocalPath": str(local_source) if local_source else "(in-memory source)",
+        "DestinationPath": str(destination),
+        "LocalBytes": str(len(local_bytes)),
+        "DestinationBytes": str(len(dest_bytes)),
+        "LocalSha256": local_digest,
+        "DestinationSha256": dest_digest,
+        "SizeMatch": str(size_match),
+        "HashMatch": str(hash_match),
+        "Verified": str(verified),
+        "Errors": "; ".join(uniq),
+    }
+
+
+def persistence_verified(rows: list[dict[str, str]]) -> bool:
+    if not rows:
+        return False
+    return all(r.get("Verified") == "True" for r in rows)
+
+
+def render_persistence_table(rows: list[dict[str, str]]) -> str:
+    """Markdown comparison table for the delivered report."""
+    if not rows:
+        return "_No destination files were verified._"
+    lines = [
+        "| Name | Local bytes | Dest bytes | Local SHA-256 | Dest SHA-256 | Size | Hash | Verified |",
+        "| --- | ---: | ---: | --- | --- | --- | --- | --- |",
+    ]
+    for r in rows:
+        lines.append(
+            f"| {r.get('Name', '')} | {r.get('LocalBytes', '')} | {r.get('DestinationBytes', '')} | "
+            f"`{r.get('LocalSha256', '')[:16]}` | `{r.get('DestinationSha256', '')[:16]}` | "
+            f"{r.get('SizeMatch', '')} | {r.get('HashMatch', '')} | {r.get('Verified', '')} |"
+        )
+    return "\n".join(lines)
 
 
 def load_canonical(datastore: Path, name: str) -> list[dict[str, str]]:
@@ -393,6 +696,7 @@ def date_range_for_table(rows: list[dict[str, str]], table_name: str) -> tuple[s
 
 
 def file_sha256(path: Path) -> str:
+    """16-char SHA-256 prefix for inventory display. Persistence uses full hex."""
     if not path.is_file():
         return ""
     h = hashlib.sha256()
