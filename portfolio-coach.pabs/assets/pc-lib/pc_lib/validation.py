@@ -1,8 +1,8 @@
 """Fail-closed datastore validation helpers.
 
-validationPass is False whenever a raw export parsed to 0 rows, a required
-canonical table is missing, positions exist with $0 computed market value, or
-computed MV fails to reconcile with an export-reported total.
+``validation_metrics`` reports local schema/reconciliation outcomes. Ingest and
+inventory skills keep that as ``localValidationPass`` and set overall
+``validationPass = localValidationPass and persistenceVerified``.
 """
 
 from __future__ import annotations

@@ -121,7 +121,7 @@ def run(args: SkillArgs) -> SkillResult:
     local_pass = val_metrics["validationPass"] == "True"
     # Never self-attest remote persistence from this local working copy.
     persist_ok = False
-    overall_pass = local_pass
+    overall_pass = bool(local_pass and persist_ok)
     val_metrics["validationPass"] = str(overall_pass)
 
     merge_rows = staged or [{"OriginalFileName": "", "Action": "none", "Subfolder": "", "SourceHash": "", "StoredFileName": ""}]
@@ -184,7 +184,10 @@ def run(args: SkillArgs) -> SkillResult:
             f"Account history dedup violations: **{history_dedup}**. "
             f"localValidationPass: **{'true' if local_pass else 'false'}**; "
             f"persistenceVerified: **false** (pending remote `verify-persistence`); "
-            f"local validationPass: **{'Pass' if overall_pass else 'Fail'}**. "
+            f"validationPass: **{'true' if overall_pass else 'false'}** "
+            "(overall pass requires both; expected pre-upload state is "
+            "`localValidationPass=true`, `persistenceVerified=false`, "
+            "`validationPass=false` until `verify-persistence` passes). "
             + (
                 f" Fail-closed reasons: {metrics['validationErrors']}."
                 if metrics.get("validationErrors")
@@ -198,13 +201,13 @@ def run(args: SkillArgs) -> SkillResult:
             "`persistenceVerified` is **false** until `verify-persistence --plan TransferPlan.json "
             "--remote-snapshot <dir>` confirms a freshly downloaded remote snapshot. "
             "Do not self-attest persistence from this local working copy. "
-            "Raw files staged from `inputs/` use `action: copy_from_input` so connectors "
-            "with server-side `copy_file` never re-upload inline text. Default "
+            "Persist every planned file in `TransferPlan.json` to `{userDatastore}` using "
+            "whatever write mechanism the host platform's storage integration supports. "
+            "Raw files staged from `inputs/` use `action: copy_from_input` and "
+            "`sourceRelativePath` when a server-side copy is available. Default "
             "`--max-file-bytes 0` writes each canonical table as one CSV; pass a "
-            "positive budget to shard. On inline-only connectors, generated files "
-            "larger than `inlineThresholdBytes` (default 5 KB) set "
-            "`needsUserAssistedUpload` and list `destFolderRelativePath` (the landing "
-            "subfolder, e.g. `data/canonical`) so the user can drop the file there."
+            "positive budget to shard. Process exit is 0 when `localValidationPass` is "
+            "true because persistence happens after local ingest finishes."
         ),
         "section4_available_range": (
             f"Available activity range after rebuild: **{range_start}** → **{range_end}** "
@@ -220,12 +223,16 @@ def run(args: SkillArgs) -> SkillResult:
         "persistenceVerified=False pending verify-persistence against a freshly "
         "downloaded remote snapshot (TransferPlan.json)."
     )
-    if not overall_pass:
+    if not local_pass:
         messages.append("Local validation failed (fail-closed).")
+    messages.append(
+        "validationPass=False until remote verify-persistence passes "
+        "(localValidationPass and persistenceVerified)."
+    )
 
     return SkillResult(
         skill="datastore-ingest",
-        status="ok" if overall_pass else "error",
+        status="ok" if local_pass else "error",
         artifacts=[str(merge_path), str(met_path), str(frag_path), str(plan_path)],
         metrics=metrics,
         messages=messages,

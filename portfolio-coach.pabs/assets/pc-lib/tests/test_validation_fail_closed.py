@@ -160,9 +160,10 @@ class IngestInventoryFailClosedTests(unittest.TestCase):
             ws.mkdir()
             result = datastore_ingest.run(SkillArgs(datastore=root, workspace=ws))
             self.assertGreater(int(result.metrics["positionRowsAfter"]), 0)
-            self.assertEqual(result.metrics["validationPass"], "True", result.metrics.get("validationErrors"))
             self.assertEqual(result.metrics["localValidationPass"], "True")
             self.assertEqual(result.metrics["persistenceVerified"], "False")
+            self.assertEqual(result.metrics["validationPass"], "False")
+            self.assertEqual(result.status, "ok", result.messages)
             self.assertTrue(result.metrics.get("packVersion"))
             self.assertTrue(result.metrics.get("packCommitSha"))
 
@@ -280,8 +281,10 @@ class IngestInventoryFailClosedTests(unittest.TestCase):
             ws = root / "workspace"
             ws.mkdir()
             result = datastore_ingest.run(SkillArgs(datastore=root, workspace=ws))
-            self.assertEqual(result.metrics["validationPass"], "True", result.metrics.get("validationErrors"))
+            self.assertEqual(result.metrics["localValidationPass"], "True", result.metrics.get("validationErrors"))
             self.assertEqual(result.metrics["persistenceVerified"], "False")
+            self.assertEqual(result.metrics["validationPass"], "False")
+            self.assertEqual(result.status, "ok", result.messages)
             cash_rows = read_csv(canon / "cash.csv")
             self.assertTrue(any(r["CashConcept"] == "PortfolioCashOnDeposit" for r in cash_rows))
             self.assertTrue(all(r["MaskedAccount"] == "x9001" for r in cash_rows))

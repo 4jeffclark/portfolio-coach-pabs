@@ -45,12 +45,13 @@ Supported export types: `balances`, `account_history`, `orders`, `portfolio_lot_
 
 Each of the 10 contract tables may be stored as a single `<stem>.csv` **or** as generation-tagged shards (`<stem>.g<generation>.part-NNN.csv`) plus `<stem>.parts.json`. Helpers in `pc-lib` read either shape transparently. Do not mix an old generation's parts with a new rebuild.
 
-## Persistence and Drive uploads
+## Persistence
 
-- Raw staging from `{userDatastore}/inputs/` should use server-side `copy_file` when the connector supports it (`TransferPlan.json` `action: copy_from_input`).
+- Persist every planned file in `TransferPlan.json` (staged raw exports, all 10 canonical CSVs, and delivered `.md` reports) to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports.
+- Raw staging from `{userDatastore}/inputs/` should use server-side copy when the host supports it (`TransferPlan.json` `action: copy_from_input`, `sourceRelativePath`).
 - Canonical tables are single CSVs by default (`--max-file-bytes 0`). Opt in to plain-CSV parts (then `.parts.json` last) with `--max-file-bytes N` (`N > 0`).
-- Large generated files on inline-only connectors use `needsUserAssistedUpload` plus `destFolderRelativePath` (e.g. `data/canonical`) so the user can drop the file in that landing folder. See [`report-delivery-contract.md`](report-delivery-contract.md).
-- `persistenceVerified` is true only after `verify-persistence` against a freshly downloaded remote snapshot. Never set it by hashing the local working copy against itself.
+- Before marking `persistenceVerified=true` or running downstream playbooks, read back every planned file fresh from remote `{userDatastore}` and run `verify-persistence` (exact byte-size and SHA-256 equality; record `PersistenceVerification.csv`).
+- Overall `validationPass` requires `localValidationPass` **and** `persistenceVerified`. Never set `persistenceVerified` by hashing the local working copy against itself.
 
 ## Knowledge
 

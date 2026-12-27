@@ -266,7 +266,9 @@ def _build_section_fragments(
         f"Manifest rows: {manifest_rows}; on-disk raw files: {raw_count}. "
         f"Manifest drift: {'detected' if metrics.get('manifestDriftDetected') == 'True' else 'none'}. "
         f"Content-hash mismatches: {metrics.get('contentHashMismatchCount', '0')}. "
-        f"Validation: {'Pass' if metrics.get('validationPass') == 'True' else 'Fail'}"
+        f"localValidationPass: {metrics.get('localValidationPass', 'unknown')}; "
+        f"persistenceVerified: {metrics.get('persistenceVerified', 'unknown')}; "
+        f"validationPass: {metrics.get('validationPass', 'unknown')}"
         + (
             f" ({metrics.get('validationErrors')})"
             if metrics.get("validationErrors")
@@ -475,25 +477,22 @@ def run(args: SkillArgs) -> SkillResult:
     local_pass = local_metrics["validationPass"] == "True"
     persist_ok = False
     persist_rows: list[dict[str, str]] = []
+    persist_msgs: list[str] = []
     if getattr(args, "transfer_plan", None) and getattr(args, "remote_snapshot", None):
         from pc_lib.transfer_plan import load_transfer_plan, verify_transfer_plan
 
         try:
             plan = load_transfer_plan(args.transfer_plan)
             persist_ok, persist_rows, persist_msgs = verify_transfer_plan(plan, args.remote_snapshot)
-            if persist_msgs:
-                local_fail.extend(persist_msgs)
-                local_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
-                local_pass = local_metrics["validationPass"] == "True"
         except (OSError, ValueError) as exc:
             persist_ok = False
-            local_fail.append(f"transfer plan verification failed: {exc}")
-            local_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
-            local_pass = local_metrics["validationPass"] == "True"
+            persist_msgs = [f"transfer plan verification failed: {exc}"]
     elif getattr(args, "remote_verified", False):
         persist_ok = True
-    val_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
-    overall_pass = local_pass
+    overall_fail = list(local_fail)
+    overall_fail.extend(persist_msgs)
+    val_metrics = validation_metrics(overall_fail, orders_dedup, history_dedup)
+    overall_pass = bool(local_pass and persist_ok)
     val_metrics["validationPass"] = str(overall_pass)
 
     metrics: dict[str, str] = {
@@ -578,9 +577,12 @@ def run(args: SkillArgs) -> SkillResult:
 
     fragments = _build_section_fragments(layout.name, inventory_rows, coverage_rows, metrics, derived_inventory_rows)
     fragments["section_persistence"] = (
-        f"localValidationPass={local_pass}; persistenceVerified={persist_ok}. "
-        "`persistenceVerified` is true only after `verify-persistence` against a freshly "
-        "downloaded remote snapshot (or `--remote-verified true` after that check). "
+        f"localValidationPass={local_pass}; persistenceVerified={persist_ok}; "
+        f"validationPass={overall_pass}. "
+        "Overall `validationPass` is true only when both local checks and remote "
+        "`verify-persistence` pass. `persistenceVerified` is true only after "
+        "`verify-persistence` against a freshly downloaded remote snapshot "
+        "(or `--remote-verified true` after that check). "
         "This skill does not compare local files against themselves."
     )
     frag_path = out / "ReportSectionFragments.json"
@@ -588,12 +590,20 @@ def run(args: SkillArgs) -> SkillResult:
     artifacts.append(str(frag_path))
 
     extra_msgs: list[str] = []
-    if val_metrics["validationErrors"]:
-        extra_msgs.append(f"Validation failed (fail-closed): {val_metrics['validationErrors']}")
+    if local_metrics["validationErrors"]:
+        extra_msgs.append(f"Local validation failed (fail-closed): {local_metrics['validationErrors']}")
+    extra_msgs.extend(persist_msgs)
     if not persist_ok:
-        extra_msgs.append(
-            "persistenceVerified=False (no remote snapshot verification in this run)."
-        )
+        if persist_msgs:
+            extra_msgs.append(
+                "persistenceVerified=False after remote verify-persistence. "
+                "validationPass=False until localValidationPass and persistenceVerified are both true."
+            )
+        else:
+            extra_msgs.append(
+                "persistenceVerified=False (no remote snapshot verification in this run). "
+                "validationPass=False until localValidationPass and persistenceVerified are both true."
+            )
 
     return SkillResult(
         skill="datastore-inventory",

@@ -1,16 +1,10 @@
 """TransferPlan.json emission and remote persistence verification.
 
-Platform-neutral three-tier persistence:
-
-1. Raw exports already in remote ``inputs/`` use server-side ``copy_file``
-   (``action: copy_from_input``) and are never re-uploaded as inline text.
-2. Small generated files (canonical tables and delivered ``.md`` reports
-   under ``inlineThresholdBytes``, default 5 KB) — or all files on
-   platforms with native file-path upload — upload directly.
-3. Large generated files on inline-only connectors set
-   ``needsUserAssistedUpload`` and include ``destFolderRelativePath``
-   (e.g. ``data/canonical``) so the agent can hand the user a download
-   link plus the exact landing-folder URL.
+Platform-neutral persistence: every planned file (staged raw exports, all 10
+canonical CSVs, and delivered ``.md`` reports) must be written to
+``{userDatastore}`` using whatever write mechanism the host platform's
+storage integration supports. This pack does not prescribe inline-text
+thresholds, user-assisted uploads, or host-specific connectors.
 
 ``persistenceVerified`` is never self-attested from a local working copy.
 """
@@ -33,11 +27,6 @@ from pc_lib.canonical import (
 from pc_lib.etrade_ingest import RAW_SUBFOLDERS
 
 TRANSFER_PLAN_SCHEMA_VERSION = "1"
-
-# Inline-only connectors (e.g. Grok Web / Google Drive text write) cannot
-# reliably transmit files larger than this. Generated files above the
-# threshold need a user-assisted upload into destFolderRelativePath.
-DEFAULT_INLINE_THRESHOLD_BYTES = 5120
 
 PERSISTENCE_VERIFICATION_FIELDS = [
     "RelativePath",
@@ -76,12 +65,10 @@ def _file_entry(
     upload_order: int,
     source_relative: str = "",
     table: str = "",
-    inline_threshold_bytes: int = DEFAULT_INLINE_THRESHOLD_BYTES,
 ) -> dict[str, Any]:
     size = len(data)
     folder = dest_folder_relative(dest_relative)
     name = dest_file_name(dest_relative)
-    needs_handoff = action == "upload" and size > int(inline_threshold_bytes)
     entry: dict[str, Any] = {
         "kind": kind,
         "action": action,
@@ -91,7 +78,6 @@ def _file_entry(
         "bytes": size,
         "sha256": sha256_hex(data),
         "uploadOrder": upload_order,
-        "needsUserAssistedUpload": needs_handoff,
     }
     if source_relative:
         entry["sourceRelativePath"] = source_relative
@@ -120,22 +106,14 @@ def build_transfer_plan(
     staged: list[dict[str, str]] | None = None,
     report_paths: Iterable[Path] | None = None,
     max_file_bytes: int | None = None,
-    inline_threshold_bytes: int | None = None,
 ) -> dict[str, Any]:
     """List every physical file that must exist in remote ``{userDatastore}``.
 
-    Every generated file records ``destFolderRelativePath`` (the landing
-    subfolder, e.g. ``data/canonical``). Files with
-    ``needsUserAssistedUpload`` are larger than ``inlineThresholdBytes``
-    and must be placed in that subfolder by the user on inline-only
-    connectors — never only at the datastore root.
+    Each file records ``destRelativePath``, ``destFolderRelativePath``,
+    ``destFileName``, ``bytes``, ``sha256``, and ``action``. Staged raw
+    exports copied from ``inputs/`` also include ``sourceRelativePath``.
     """
     datastore = datastore.expanduser().resolve()
-    threshold = (
-        int(inline_threshold_bytes)
-        if inline_threshold_bytes is not None
-        else DEFAULT_INLINE_THRESHOLD_BYTES
-    )
     staged = staged or []
     copy_by_dest: dict[str, str] = {}
     for row in staged:
@@ -166,7 +144,6 @@ def build_transfer_plan(
                 action=action,
                 upload_order=order,
                 source_relative=source,
-                inline_threshold_bytes=threshold,
             )
         )
 
@@ -189,7 +166,6 @@ def build_transfer_plan(
                     action="upload",
                     upload_order=order,
                     table=table,
-                    inline_threshold_bytes=threshold,
                 )
             )
 
@@ -209,7 +185,6 @@ def build_transfer_plan(
                 kind="report",
                 action="upload",
                 upload_order=order,
-                inline_threshold_bytes=threshold,
             )
         )
 
@@ -218,7 +193,6 @@ def build_transfer_plan(
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "persistenceVerified": False,
         "maxFileBytes": int(max_file_bytes) if max_file_bytes else 0,
-        "inlineThresholdBytes": threshold,
         "files": files,
     }
 
@@ -252,7 +226,7 @@ def verify_transfer_plan(
 
     all_match = True
     for entry in planned:
-        rel = str(entry.get("destRelativePath") or "")
+        rel = str(entry.get("destRelativePath") or entry.get("relativePath") or "")
         expected_bytes = int(entry.get("bytes") or 0)
         expected_sha = str(entry.get("sha256") or "")
         remote_path = _remote_file(remote_snapshot, rel)

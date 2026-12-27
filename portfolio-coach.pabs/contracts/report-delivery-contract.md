@@ -80,27 +80,19 @@ For every planned file (raw staged exports, all 10 canonical tables or their sha
 2. Reject missing files, 0-byte destinations, placeholder stubs (`placeholder` or unresolved `$(cat ...)`), and hash mismatches.
 3. Record `PersistenceVerification.csv` (`RelativePath,ExpectedBytes,RemoteBytes,ExpectedSha256,RemoteSha256,Match`).
 
-### Three-tier persistence
+### Platform-neutral persistence
 
-Honor `TransferPlan.json` in this order. Do not mark `persistenceVerified=true` until `verify-persistence` passes against a freshly downloaded remote snapshot.
+Every planned file in `TransferPlan.json` (staged raw exports, all 10 canonical CSVs, and delivered `.md` reports) **must** be persisted to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. This pack does not prescribe inline-text workarounds, size thresholds, or host-specific upload UX.
 
-1. **Raw exports already in remote `inputs/`.** Always use server-side `copy_file` (`action: copy_from_input`, `sourceRelativePath: inputs/<name>`). Never re-upload those bytes as inline text.
+Honor `TransferPlan.json` fields: `destRelativePath`, `destFolderRelativePath`, `destFileName`, `bytes`, `sha256`, `action`, and `sourceRelativePath` when copying from `inputs/`. Raw exports already in remote `inputs/` use `action: copy_from_input` when the host can copy server-side.
 
-2. **Small generated files** — every small canonical table and delivered `.md` report (typically under `inlineThresholdBytes`, default 5 KB) — **or all files** on platforms with a native local-file-path upload tool: upload directly to remote `{userDatastore}` at `destRelativePath`.
+Do not mark `persistenceVerified=true` or run downstream playbooks (`datastore-inventory`, `portfolio-composition-review`, and others) until the agent has:
 
-3. **Large generated files on inline-only connectors** (no local-file-path upload parameter; cannot reliably transmit large files inline — e.g. Grok Web writing `positions_lot_level.csv` to Google Drive):
-   - **Pause before completing persistence** and ask the user to upload the file manually.
-   - **Communication directive (MUST follow):**
-     - One short, natural sentence explaining the limitation. Example: *My Google Drive connection can only write small files directly, so I need you to upload the full positions table.* No robotic jargon, no long apology.
-     - Give **both** links so the user never has to hunt or navigate:
-       1. A **direct download link or chat file attachment** for the generated file (e.g. `positions_lot_level.csv`).
-       2. The **exact Google Drive URL of the target landing subfolder** from `destFolderRelativePath` (e.g. `https://drive.google.com/drive/folders/<data_canonical_folder_id>` for `data/canonical/`). Do **not** send only the datastore root URL.
-     - Ask them to drop the file there and reply once it is uploaded.
-   - **Resume and verify:** after the user confirms, fresh-read the file from remote `{userDatastore}`, run `verify-persistence --plan TransferPlan.json --remote-snapshot <dir>`, and **only then** set `persistenceVerified=true` and continue to downstream playbooks (`datastore-inventory`, `portfolio-composition-review`, and others).
+1. Read back **every** planned file **fresh** from remote `{userDatastore}`.
+2. Run `verify-persistence --plan TransferPlan.json --remote-snapshot <dir>`.
+3. Confirmed exact byte-size and SHA-256 equality for every planned file, recording `PersistenceVerification.csv` in the delivered report.
 
 Canonical CSVs are a **single human-readable file** by default (`--max-file-bytes 0`). Opt in to LF-only shards (data parts first, `.parts.json` last) only when `--max-file-bytes N` with `N > 0` is passed explicitly.
-
-Each planned file includes `destFolderRelativePath` (the landing subfolder, e.g. `data/canonical`) and `destFileName`. Generated files larger than `inlineThresholdBytes` also set `needsUserAssistedUpload: true`.
 
 Separate flags:
 
@@ -108,6 +100,9 @@ Separate flags:
 | --- | --- |
 | `localValidationPass` | Schema, row counts, and fail-closed business rules on the intended write |
 | `persistenceVerified` | `verify-persistence` matched every planned file against a freshly downloaded remote snapshot |
+| `validationPass` | `localValidationPass` **and** `persistenceVerified`. An unverified remote run never emits overall `validationPass=true`. |
+
+`datastore-ingest` process exit is 0 when `localValidationPass=true` because persistence happens after local ingest finishes. The expected pre-upload state is `localValidationPass=true`, `persistenceVerified=false`, `validationPass=false` until `verify-persistence` passes.
 
 A 0-byte or mismatched remote file must fail `verify-persistence` (non-zero exit, `persistenceVerified=false`). Downstream playbooks must not treat a local self-hash as remote proof.
 

@@ -29,7 +29,6 @@ from pc_lib.composition_runner import main as composition_main
 from pc_lib.composition_runner import run_composition_pipeline
 from pc_lib.skills import datastore_ingest, datastore_inventory
 from pc_lib.transfer_plan import (
-    DEFAULT_INLINE_THRESHOLD_BYTES,
     PERSISTENCE_VERIFICATION_FIELDS,
     build_transfer_plan,
     dest_folder_relative,
@@ -225,6 +224,7 @@ class TransferPlanAndVerifyPersistenceTests(unittest.TestCase):
             result = self._ingest(root, max_file_bytes=200)
             self.assertEqual(result.metrics["persistenceVerified"], "False")
             self.assertEqual(result.metrics["localValidationPass"], "True", result.messages)
+            self.assertEqual(result.metrics["validationPass"], "False")
             self.assertEqual(result.status, "ok", result.messages)
             plan_path = root / "workspace" / "datastore-ingest" / "TransferPlan.json"
             self.assertTrue(plan_path.is_file())
@@ -242,17 +242,20 @@ class TransferPlanAndVerifyPersistenceTests(unittest.TestCase):
             self.assertTrue(
                 all(f["destFolderRelativePath"].startswith("data/raw/etrade/") for f in copy_raw)
             )
-            self.assertTrue(all(not f["needsUserAssistedUpload"] for f in copy_raw))
+            self.assertTrue(all("needsUserAssistedUpload" not in f for f in files))
+            self.assertNotIn("inlineThresholdBytes", plan)
             tables = {f.get("table") for f in files if f.get("table")}
             self.assertEqual(tables, set(CANONICAL_TABLES))
-            self.assertEqual(plan["inlineThresholdBytes"], DEFAULT_INLINE_THRESHOLD_BYTES)
             for table in CANONICAL_TABLES:
                 table_files = [f for f in files if f.get("table") == table]
                 self.assertTrue(table_files, table)
                 for entry in table_files:
                     self.assertEqual(entry["destFolderRelativePath"], "data/canonical")
                     self.assertTrue(entry["destFileName"])
-                    self.assertIn("needsUserAssistedUpload", entry)
+                    self.assertIn("destRelativePath", entry)
+                    self.assertIn("bytes", entry)
+                    self.assertIn("sha256", entry)
+                    self.assertIn("action", entry)
                 if any(f["kind"] == "canonical_manifest" for f in table_files):
                     self.assertEqual(table_files[-1]["kind"], "canonical_manifest")
                     self.assertTrue(table_files[-1]["destRelativePath"].endswith(".parts.json"))
@@ -290,7 +293,7 @@ class TransferPlanAndVerifyPersistenceTests(unittest.TestCase):
             (raw / "synth.csv").write_text(VIEW_SUMMARY_ALL_POSITIONS_CSV, encoding="utf-8")
             path = _write_large_positions(canon, n_rows=200, max_file_bytes=0)
             self.assertTrue(path.is_file())
-            self.assertGreater(path.stat().st_size, DEFAULT_INLINE_THRESHOLD_BYTES)
+            self.assertGreater(path.stat().st_size, 5120)
             self.assertFalse(parts_manifest_path(canon, "positions_lot_level.csv").is_file())
             plan = build_transfer_plan(
                 datastore=root,
@@ -298,20 +301,15 @@ class TransferPlanAndVerifyPersistenceTests(unittest.TestCase):
                 canonical=canon,
                 max_file_bytes=0,
             )
-            self.assertEqual(plan["inlineThresholdBytes"], DEFAULT_INLINE_THRESHOLD_BYTES)
+            self.assertNotIn("inlineThresholdBytes", plan)
             pos = [f for f in plan["files"] if f.get("destFileName") == "positions_lot_level.csv"]
             self.assertEqual(len(pos), 1)
             entry = pos[0]
             self.assertEqual(entry["destFolderRelativePath"], "data/canonical")
             self.assertEqual(dest_folder_relative(entry["destRelativePath"]), "data/canonical")
-            self.assertTrue(entry["needsUserAssistedUpload"])
-            self.assertGreater(entry["bytes"], DEFAULT_INLINE_THRESHOLD_BYTES)
-            small = [
-                f
-                for f in plan["files"]
-                if f.get("action") == "upload" and f["bytes"] <= DEFAULT_INLINE_THRESHOLD_BYTES
-            ]
-            self.assertTrue(all(not f["needsUserAssistedUpload"] for f in small))
+            self.assertNotIn("needsUserAssistedUpload", entry)
+            self.assertGreater(entry["bytes"], 5120)
+            self.assertTrue(all("needsUserAssistedUpload" not in f for f in plan["files"]))
 
     def test_verify_persistence_pass_and_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -395,7 +393,15 @@ class InventoryAndCompositionShardedTests(unittest.TestCase):
             inv = datastore_inventory.run(SkillArgs(datastore=root, workspace=inv_ws))
             self.assertEqual(inv.metrics["localValidationPass"], "True", inv.messages)
             self.assertEqual(inv.metrics["persistenceVerified"], "False")
-            self.assertEqual(inv.status, "ok", inv.messages)
+            self.assertEqual(inv.metrics["validationPass"], "False")
+            self.assertEqual(inv.status, "error", inv.messages)
+            verified = datastore_inventory.run(
+                SkillArgs(datastore=root, workspace=root / "inv-ws-verified", remote_verified=True)
+            )
+            self.assertEqual(verified.metrics["localValidationPass"], "True", verified.messages)
+            self.assertEqual(verified.metrics["persistenceVerified"], "True")
+            self.assertEqual(verified.metrics["validationPass"], "True")
+            self.assertEqual(verified.status, "ok", verified.messages)
             self.assertGreaterEqual(int(inv.metrics["canonicalTableCount"]), 7)
             self.assertEqual(int(inv.metrics["derivedTableCount"]), 3)
 

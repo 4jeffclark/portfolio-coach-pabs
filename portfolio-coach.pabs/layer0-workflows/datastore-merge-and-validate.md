@@ -27,15 +27,13 @@ Validate the bound datastore layout and report available date range for input di
 
 When the user supplies new exports, run `datastore-ingest` before analytic playbooks. Default `--max-file-bytes 0` writes single-file canonical CSVs. Pass `--max-file-bytes N` (`N > 0`) only to opt in to sharding.
 
-Persist with the three-tier strategy in [`report-delivery-contract.md`](../contracts/report-delivery-contract.md):
-
-1. Raw files already in remote `inputs/` — server-side `copy_file` (`action: copy_from_input`); never inline re-upload.
-2. Small generated files (typically under 5 KB), or any file on a native file-path upload connector — upload directly.
-3. Large generated files on inline-only connectors (e.g. `positions_lot_level.csv` via Grok Web) — **pause**, explain the limit in one short sentence, give a download/attachment **and** the exact Drive URL of `destFolderRelativePath` (e.g. `data/canonical/`, not the datastore root), wait for the user to drop the file there, then fresh-read and `verify-persistence` before `persistenceVerified=true`.
+Persist every planned file in `TransferPlan.json` to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. See [`report-delivery-contract.md`](../contracts/report-delivery-contract.md). Host-specific upload limits belong in the platform layer, not this pack.
 
 ## Post-write persistence verification
 
-After writing canonical tables (ingest) or a delivered report, download a fresh remote snapshot and run `python -m pc_lib.cli verify-persistence`. `datastore-ingest` emits `TransferPlan.json` with `persistenceVerified=false` and must not flip that flag locally. Existence and non-zero size are not enough (an 11-byte `placeholder` file, a 0-byte Drive write, or an unresolved `$(cat ...)` stub must fail). Chat-only delivery does **not** waive writing `{userDatastore}/reports/<ReportBasename>/<ReportBasename>.md` when a writable `{userDatastore}` is bound unless the user explicitly waives persistence.
+After writing canonical tables (ingest) or a delivered report, download a fresh remote snapshot and run `python -m pc_lib.cli verify-persistence`. `datastore-ingest` emits `TransferPlan.json` with `persistenceVerified=false` and must not flip that flag locally. Existence and non-zero size are not enough (an 11-byte `placeholder` file, a 0-byte remote write, or an unresolved `$(cat ...)` stub must fail). Chat-only delivery does **not** waive writing `{userDatastore}/reports/<ReportBasename>/<ReportBasename>.md` when a writable `{userDatastore}` is bound unless the user explicitly waives persistence.
+
+Do not mark `persistenceVerified=true` or run downstream playbooks until every planned file is read back fresh from remote `{userDatastore}` and `verify-persistence` confirms exact byte-size and SHA-256 equality (`PersistenceVerification.csv`). Overall `validationPass` requires `localValidationPass` **and** `persistenceVerified`. The expected pre-upload ingest state is `localValidationPass=true`, `persistenceVerified=false`, `validationPass=false` (process exit 0 when local ingest succeeded).
 
 ## Outputs
 

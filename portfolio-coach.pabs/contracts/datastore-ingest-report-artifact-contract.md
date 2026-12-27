@@ -28,7 +28,7 @@ Merge into the delivered file:
 
 1. **Datastore layout** — resolved layout and path warnings
 2. **Session attachments** — per-file staging outcomes (embed `MergeLog.csv`)
-3. **Canonical validation** — readability and validation outcomes (embed `Metrics.csv` flags). Report `packVersion` and `packCommitSha` (or `"unknown"` when unpacked without `.git`). Separate `localValidationPass` from `persistenceVerified`; overall pass requires both. Embed the local-vs-destination SHA-256 and byte-size comparison table from `PersistenceVerification.csv`.
+3. **Canonical validation** — readability and validation outcomes (embed `Metrics.csv` flags). Report `packVersion` and `packCommitSha` (or `"unknown"` when unpacked without `.git`). Separate `localValidationPass` from `persistenceVerified`; overall `validationPass` requires both. The expected pre-upload ingest state is `localValidationPass=true`, `persistenceVerified=false`, `validationPass=false` (process exit 0 when local ingest succeeded). Embed the local-vs-destination SHA-256 and byte-size comparison table from `PersistenceVerification.csv`.
 4. **Rebuild changelog** — when `portfolioSymbolCountDelta` ≠ 0, explain symbol-universe and position-row before/after counts (lot-detail ingest fixes may reduce inflated universes)
 5. **Available date range** — summary for downstream playbooks
 6. **Appendix: Inputs Resolved** — final resolved playbook inputs

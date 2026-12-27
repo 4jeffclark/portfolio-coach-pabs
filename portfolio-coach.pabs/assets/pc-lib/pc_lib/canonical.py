@@ -74,7 +74,7 @@ ACCOUNT_HISTORY_DEDUP_KEYS = (
     "AccountId", "ActivityDateTime", "ActivityType", "Description", "Amount", "Fee", "Commission",
 )
 
-# Canonical writers always emit LF so Drive LF-normalization cannot drift SHA-256.
+# Canonical writers always emit LF so remote LF-normalization cannot drift SHA-256.
 CSV_LINE_TERMINATOR = "\n"
 
 ACCOUNT_HISTORY_FIELDS = [
@@ -892,7 +892,7 @@ def verify_csv_readback(
     """Fresh-read a destination CSV: headers, row count, and SHA-256 of raw bytes.
 
     Existence and non-zero size are not enough — an 11-byte ``placeholder``
-    file or a 0-byte Drive write must fail. Empty tables still require headers.
+    file or a 0-byte remote write must fail. Empty tables still require headers.
     Returns error strings; empty list means the file verified.
     """
     name = path.name
