@@ -8,30 +8,23 @@ from pathlib import Path
 from pc_lib.analytics import snapshot_dates, total_market_value
 from pc_lib.canonical import (
     ACCOUNT_HISTORY_DEDUP_KEYS,
-    ACCOUNT_HISTORY_FIELDS,
-    ACCOUNTS_FIELDS,
-    BALANCES_FIELDS,
-    CASH_FIELDS,
+    CANONICAL_TABLES,
     CONTENT_HASH_ALGO,
     CONTENT_HASH_NEWLINE_NORMALIZATION,
     DERIVED_CANONICAL_TABLES,
-    INGESTION_MANIFEST_FIELDS,
     ORDER_DEDUP_KEYS,
-    ORDERS_FIELDS,
-    PERSISTENCE_COMPARE_FIELDS,
-    POSITION_LOT_LEVEL_FIELDS,
+    CanonicalShardError,
     DatastoreLayoutError,
     canonical_dir,
+    canonical_logical_sha256,
+    canonical_physical_files,
+    canonical_table_exists,
     date_range_for_table,
     file_sha256,
     load_canonical,
-    persistence_compare_row,
-    persistence_verified,
     raw_dir,
-    read_csv,
-    render_persistence_table,
     validate_layout,
-    verify_csv_readback,
+    verify_canonical_table,
     work_dir,
     write_csv,
 )
@@ -339,60 +332,83 @@ def run(args: SkillArgs) -> SkillResult:
                         }
                     )
 
-    canonical_tables = [
-        "accounts.csv",
-        "account_history.csv",
-        "balances.csv",
-        "cash.csv",
-        "orders.csv",
-        "positions_lot_level.csv",
-        "ingestion_manifest.csv",
-    ]
-    for name in canonical_tables:
-        path = canon / name
-        rows = read_csv(path) if path.is_file() else []
+    core_tables = [n for n in CANONICAL_TABLES if n not in DERIVED_CANONICAL_TABLES]
+    shard_errors: list[str] = []
+
+    def _profile_table(name: str, artifact_type: str) -> dict[str, str]:
+        rows: list[dict[str, str]] = []
+        sha_prefix = ""
+        try:
+            if canonical_table_exists(canon, name):
+                rows = load_canonical(args.datastore, name)
+                sha_prefix = canonical_logical_sha256(canon, name)[:16]
+        except CanonicalShardError as exc:
+            shard_errors.append(str(exc))
         dmin, dmax = date_range_for_table(rows, name)
-        inventory_rows.append(
-            {
-                "ArtifactType": "canonical",
-                "Name": name,
-                "Subfolder": "canonical",
-                "RowCount": str(_count_rows(rows)),
-                "DateMin": dmin,
-                "DateMax": dmax,
-                "Sha256Prefix": file_sha256(path) if path.is_file() else "",
-            }
-        )
+        return {
+            "ArtifactType": artifact_type,
+            "Name": name,
+            "Subfolder": "canonical",
+            "RowCount": str(_count_rows(rows)),
+            "DateMin": dmin,
+            "DateMax": dmax,
+            "Sha256Prefix": sha_prefix,
+        }
+
+    for name in core_tables:
+        inventory_rows.append(_profile_table(name, "canonical"))
+        for physical in canonical_physical_files(canon, name):
+            if physical.suffix.lower() == ".csv" and physical.name == name:
+                continue
+            inventory_rows.append(
+                {
+                    "ArtifactType": "canonical_shard",
+                    "Name": physical.name,
+                    "Subfolder": "canonical",
+                    "RowCount": "",
+                    "DateMin": "",
+                    "DateMax": "",
+                    "Sha256Prefix": file_sha256(physical) if physical.is_file() else "",
+                }
+            )
 
     derived_inventory_rows: list[dict[str, str]] = []
     for name in DERIVED_CANONICAL_TABLES:
-        path = canon / name
-        rows = read_csv(path) if path.is_file() else []
-        dmin, dmax = date_range_for_table(rows, name)
-        derived_inventory_rows.append(
-            {
-                "ArtifactType": "derived",
-                "Name": name,
-                "Subfolder": "canonical",
-                "RowCount": str(_count_rows(rows)),
-                "DateMin": dmin,
-                "DateMax": dmax,
-                "Sha256Prefix": file_sha256(path) if path.is_file() else "",
-            }
-        )
+        derived_inventory_rows.append(_profile_table(name, "derived"))
         inventory_rows.append(derived_inventory_rows[-1])
+        for physical in canonical_physical_files(canon, name):
+            if physical.suffix.lower() == ".csv" and physical.name == name:
+                continue
+            inventory_rows.append(
+                {
+                    "ArtifactType": "canonical_shard",
+                    "Name": physical.name,
+                    "Subfolder": "canonical",
+                    "RowCount": "",
+                    "DateMin": "",
+                    "DateMax": "",
+                    "Sha256Prefix": file_sha256(physical) if physical.is_file() else "",
+                }
+            )
 
-    orders = load_canonical(args.datastore, "orders.csv")
-    history = load_canonical(args.datastore, "account_history.csv")
-    balances = load_canonical(args.datastore, "balances.csv")
-    positions = load_canonical(args.datastore, "positions_lot_level.csv")
+    def _load(name: str) -> list[dict[str, str]]:
+        try:
+            return load_canonical(args.datastore, name)
+        except CanonicalShardError as exc:
+            shard_errors.append(str(exc))
+            return []
+
+    orders = _load("orders.csv")
+    history = _load("account_history.csv")
+    balances = _load("balances.csv")
+    positions = _load("positions_lot_level.csv")
     pos_snaps = snapshot_dates(positions)
     pos_snap_count = len(pos_snaps)
     pos_snap_min = pos_snaps[0] if pos_snaps else ""
     pos_snap_max = pos_snaps[-1] if pos_snaps else ""
     pos_snap_sparse = pos_snap_count < 2
 
-    accounts = load_canonical(args.datastore, "accounts.csv")
+    accounts = _load("accounts.csv")
 
     coverage_rows: list[dict[str, str]] = []
     for acct in accounts:
@@ -433,38 +449,18 @@ def run(args: SkillArgs) -> SkillResult:
 
     orders_dedup = _dedup_key_violations(orders, list(ORDER_DEDUP_KEYS))
     history_dedup = _dedup_key_violations(history, list(ACCOUNT_HISTORY_DEDUP_KEYS))
-    cash_path = canon / "cash.csv"
-    cash_rows = load_canonical(args.datastore, "cash.csv")
-    manifest_rows = load_canonical(args.datastore, "ingestion_manifest.csv")
+    cash_rows = _load("cash.csv")
+    manifest_rows = _load("ingestion_manifest.csv")
     drift_rows, drift_messages = _detect_manifest_drift(args.datastore, raw, manifest_rows)
     raw_file_count = len([r for r in inventory_rows if r["ArtifactType"] == "raw"])
     missing_on_disk = sum(1 for row in drift_rows if row["DriftType"] == "manifest_missing_on_disk")
     not_in_manifest = sum(1 for row in drift_rows if row["DriftType"] == "disk_not_in_manifest")
     hash_mismatch = sum(1 for row in drift_rows if row["DriftType"] == "content_hash_mismatch")
     reported_totals = _canonical_reported_totals(raw, positions, cash_rows)
-    dest_header_specs = {
-        "positions_lot_level.csv": POSITION_LOT_LEVEL_FIELDS,
-        "cash.csv": CASH_FIELDS,
-        "accounts.csv": ACCOUNTS_FIELDS,
-        "ingestion_manifest.csv": INGESTION_MANIFEST_FIELDS,
-        "orders.csv": ORDERS_FIELDS,
-        "account_history.csv": ACCOUNT_HISTORY_FIELDS,
-        "balances.csv": BALANCES_FIELDS,
-    }
-    persist_errors: list[str] = []
-    persist_rows: list[dict[str, str]] = []
-    for name, headers in dest_header_specs.items():
-        dest = canon / name
-        persist_errors.extend(verify_csv_readback(dest, headers))
-        dest_bytes = dest.read_bytes() if dest.is_file() else b""
-        persist_rows.append(
-            persistence_compare_row(
-                destination=dest,
-                local_bytes=dest_bytes if dest_bytes else None,
-                expected_headers=headers,
-                kind="csv",
-            )
-        )
+    table_errors: list[str] = []
+    for name in CANONICAL_TABLES:
+        if canonical_table_exists(canon, name):
+            table_errors.extend(verify_canonical_table(canon, name))
     local_fail = collect_fail_closed_errors(
         raw_etrade=raw,
         canonical=canon,
@@ -474,21 +470,42 @@ def run(args: SkillArgs) -> SkillResult:
         cash_rows=cash_rows,
         reported_totals=reported_totals,
     )
+    local_fail = list(local_fail) + shard_errors + table_errors
     local_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
     local_pass = local_metrics["validationPass"] == "True"
-    persist_ok = persistence_verified(persist_rows) if persist_rows else False
-    fail_closed = list(local_fail)
-    fail_closed.extend(persist_errors)
-    val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
-    overall_pass = local_pass and persist_ok
+    persist_ok = False
+    persist_rows: list[dict[str, str]] = []
+    if getattr(args, "transfer_plan", None) and getattr(args, "remote_snapshot", None):
+        from pc_lib.transfer_plan import load_transfer_plan, verify_transfer_plan
+
+        try:
+            plan = load_transfer_plan(args.transfer_plan)
+            persist_ok, persist_rows, persist_msgs = verify_transfer_plan(plan, args.remote_snapshot)
+            if persist_msgs:
+                local_fail.extend(persist_msgs)
+                local_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
+                local_pass = local_metrics["validationPass"] == "True"
+        except (OSError, ValueError) as exc:
+            persist_ok = False
+            local_fail.append(f"transfer plan verification failed: {exc}")
+            local_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
+            local_pass = local_metrics["validationPass"] == "True"
+    elif getattr(args, "remote_verified", False):
+        persist_ok = True
+    val_metrics = validation_metrics(local_fail, orders_dedup, history_dedup)
+    overall_pass = local_pass
     val_metrics["validationPass"] = str(overall_pass)
 
     metrics: dict[str, str] = {
-        "canonicalTableCount": str(sum(1 for n in canonical_tables if (canon / n).is_file())),
-        "derivedTableCount": str(sum(1 for n in DERIVED_CANONICAL_TABLES if (canon / n).is_file())),
+        "canonicalTableCount": str(
+            sum(1 for n in core_tables if canonical_table_exists(canon, n))
+        ),
+        "derivedTableCount": str(
+            sum(1 for n in DERIVED_CANONICAL_TABLES if canonical_table_exists(canon, n))
+        ),
         "rawFileCount": str(raw_file_count),
         "layoutResolved": layout.name,
-        "cashTablePresent": str(cash_path.is_file()),
+        "cashTablePresent": str(canonical_table_exists(canon, "cash.csv")),
         "ingestionManifestRows": str(len(manifest_rows)),
         "manifestDriftDetected": str(bool(drift_rows)),
         "manifestMissingOnDiskCount": str(missing_on_disk),
@@ -550,41 +567,38 @@ def run(args: SkillArgs) -> SkillResult:
         ["DriftType", "RawStoredPath", "SourceHash", "ExportType", "Details"],
         drift_rows,
     )
-    persist_path = write_csv(
-        out / "PersistenceVerification.csv",
-        PERSISTENCE_COMPARE_FIELDS,
-        persist_rows,
-    )
+    artifacts = [str(inv_path), str(cov_path), str(met_path), str(drift_path)]
+    if persist_rows:
+        from pc_lib.transfer_plan import PERSISTENCE_VERIFICATION_FIELDS, write_persistence_verification
+
+        persist_path = write_persistence_verification(
+            out / "PersistenceVerification.csv", persist_rows
+        )
+        artifacts.append(str(persist_path))
 
     fragments = _build_section_fragments(layout.name, inventory_rows, coverage_rows, metrics, derived_inventory_rows)
     fragments["section_persistence"] = (
-        "Validated persisted remote `{userDatastore}` canonical files "
-        f"(localValidationPass={local_pass}; persistenceVerified={persist_ok}). "
-        "Do not trust a workspace copy or a self-attested datastore-merge-complete gate.\n\n"
-        + render_persistence_table(persist_rows)
+        f"localValidationPass={local_pass}; persistenceVerified={persist_ok}. "
+        "`persistenceVerified` is true only after `verify-persistence` against a freshly "
+        "downloaded remote snapshot (or `--remote-verified true` after that check). "
+        "This skill does not compare local files against themselves."
     )
     frag_path = out / "ReportSectionFragments.json"
     frag_path.write_text(json.dumps(fragments, indent=2) + "\n", encoding="utf-8")
+    artifacts.append(str(frag_path))
 
     extra_msgs: list[str] = []
     if val_metrics["validationErrors"]:
         extra_msgs.append(f"Validation failed (fail-closed): {val_metrics['validationErrors']}")
     if not persist_ok:
         extra_msgs.append(
-            "Persistence verification failed on remote {userDatastore} canonical files."
-        )
-    if not overall_pass:
-        extra_msgs.append(
-            "Overall pass requires localValidationPass AND persistenceVerified; run failed."
+            "persistenceVerified=False (no remote snapshot verification in this run)."
         )
 
     return SkillResult(
         skill="datastore-inventory",
         status="ok" if overall_pass else "error",
-        artifacts=[
-            str(inv_path), str(cov_path), str(met_path), str(drift_path),
-            str(persist_path), str(frag_path),
-        ],
+        artifacts=artifacts,
         metrics={k: v for k, v in metrics.items()},
         messages=messages + drift_messages + extra_msgs + [
             "Wrote datastore inventory artifacts and report section fragments"

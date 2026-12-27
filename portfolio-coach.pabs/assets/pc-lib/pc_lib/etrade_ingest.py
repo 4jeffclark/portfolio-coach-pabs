@@ -146,6 +146,7 @@ def stage_inputs(datastore: Path, layout: ResolvedLayout) -> tuple[list[dict[str
                 "SourceHash": digest,
                 "StoredFileName": dest_name,
                 "RawStoredPath": _stored_path(layout, subfolder, dest_name),
+                "SourceRelativePath": f"inputs/{src.relative_to(inputs_dir).as_posix()}",
             }
         )
     return staged, messages

@@ -27,7 +27,7 @@ from pc_lib.canonical import (
     is_valid_ticker_symbol,
     iso_date_acquired,
     parse_float,
-    write_csv,
+    write_canonical_csv,
 )
 from pc_lib.derived_cash import rebuild_derived_cash_tables
 from pc_lib.etrade_ingest import (
@@ -1065,7 +1065,11 @@ def _date_range(rows: list[dict[str, str]], col: str) -> tuple[str, str]:
     return (vals[0], vals[-1]) if vals else ("", "")
 
 
-def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]:
+def rebuild_canonical(
+    datastore: Path,
+    layout: ResolvedLayout,
+    max_file_bytes: int | None = None,
+) -> dict[str, Any]:
     """Rebuild canonical tables from all raw E*TRADE exports."""
     rebuilt_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     canon = layout.canonical
@@ -1248,43 +1252,52 @@ def rebuild_canonical(datastore: Path, layout: ResolvedLayout) -> dict[str, Any]
     for acct in all_accounts.values():
         ensure_account_id(acct)
 
-    write_csv(
+    write_canonical_csv(
         canon / "orders.csv",
         ORDERS_FIELDS,
         merged_orders,
+        max_file_bytes=max_file_bytes,
     )
-    write_csv(
+    write_canonical_csv(
         canon / "account_history.csv",
         ACCOUNT_HISTORY_FIELDS,
         merged_history,
+        max_file_bytes=max_file_bytes,
     )
-    write_csv(
+    write_canonical_csv(
         canon / "accounts.csv",
         ACCOUNTS_FIELDS,
         list(all_accounts.values()),
+        max_file_bytes=max_file_bytes,
     )
-    write_csv(
+    write_canonical_csv(
         canon / "balances.csv",
         BALANCES_FIELDS,
         all_balances,
+        max_file_bytes=max_file_bytes,
     )
-    write_csv(
+    write_canonical_csv(
         canon / "cash.csv",
         CASH_FIELDS,
         all_cash,
+        max_file_bytes=max_file_bytes,
     )
-    write_csv(
+    write_canonical_csv(
         canon / "positions_lot_level.csv",
         POSITION_LOT_LEVEL_FIELDS,
         all_positions,
+        max_file_bytes=max_file_bytes,
     )
-    write_csv(
+    write_canonical_csv(
         canon / "ingestion_manifest.csv",
         INGESTION_MANIFEST_FIELDS,
         manifest_rows,
+        max_file_bytes=max_file_bytes,
     )
 
-    derived_stats = rebuild_derived_cash_tables(canon, merged_history, all_cash)
+    derived_stats = rebuild_derived_cash_tables(
+        canon, merged_history, all_cash, max_file_bytes=max_file_bytes
+    )
 
     return {
         "rebuiltAtLocal": rebuilt_at,

@@ -5,11 +5,12 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import os
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
@@ -39,6 +40,27 @@ DERIVED_CANONICAL_TABLES = (
     "cash_activity_daily.csv",
     "cash_balance_estimated.csv",
     "income_events.csv",
+)
+
+# All 10 contract canonical tables (core + derived).
+CANONICAL_TABLES = (
+    "accounts.csv",
+    "account_history.csv",
+    "balances.csv",
+    "cash.csv",
+    "cash_activity_daily.csv",
+    "cash_balance_estimated.csv",
+    "income_events.csv",
+    "orders.csv",
+    "positions_lot_level.csv",
+    "ingestion_manifest.csv",
+)
+
+# Default shard budget for inline-text Drive connectors. 0 / None disables sharding.
+DEFAULT_MAX_FILE_BYTES = 40000
+
+_PART_FILE_RE = re.compile(
+    r"^(?P<stem>.+)\.g(?P<gen>[A-Za-z0-9]+)\.part-(?P<idx>\d+)\.csv$"
 )
 
 # Fill-level identity for canonical order rows (merge dedup + validation).
@@ -252,6 +274,10 @@ class DatastoreLayoutError(Exception):
     """Raised when the bound userDatastore cannot be resolved to a usable layout."""
 
 
+class CanonicalShardError(Exception):
+    """Raised when a sharded canonical table is missing, corrupt, or conflicted."""
+
+
 @dataclass
 class ResolvedLayout:
     name: str  # "standard" | "legacy"
@@ -409,11 +435,29 @@ def default_period_windows(analysis_start_ymd: str, analysis_end_ymd: str) -> Pe
     )
 
 
+def _parse_csv_bytes(data: bytes) -> list[dict[str, str]]:
+    text = data.decode("utf-8-sig")
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def _header_from_csv_bytes(data: bytes) -> list[str]:
+    text = data.decode("utf-8-sig")
+    return next(csv.reader(io.StringIO(text)), [])
+
+
 def read_csv(path: Path) -> list[dict[str, str]]:
+    """Read a CSV, transparently reconstructing sharded canonical tables.
+
+    For ``<stem>.csv``, if a sibling ``<stem>.parts.json`` exists the listed
+    parts are concatenated into the logical table. Missing files still return
+    ``[]``. Shard anomalies raise ``CanonicalShardError`` rather than
+    silently returning an empty list.
+    """
+    if path.suffix.lower() == ".csv":
+        return read_table_csv(path)
     if not path.is_file():
         return []
-    with path.open(encoding="utf-8-sig", newline="") as f:
-        return list(csv.DictReader(f))
+    return _parse_csv_bytes(path.read_bytes())
 
 
 def serialize_csv(fieldnames: list[str], rows: Iterable[dict[str, Any]]) -> bytes:
@@ -457,14 +501,7 @@ def capture_csv_writes() -> Iterator[list[CsvWriteRecord]]:
         _WRITE_CAPTURE = prev
 
 
-def write_csv(path: Path, fieldnames: list[str], rows: Iterable[dict[str, Any]]) -> Path:
-    """Write a canonical CSV with explicit LF line endings and fsync.
-
-    Intended bytes are captured when ``capture_csv_writes`` is active so
-    destination read-back can compare against the local source, not a
-    working-copy stand-in for `{userDatastore}`.
-    """
-    data = serialize_csv(fieldnames, rows)
+def _write_bytes(path: Path, data: bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("wb") as f:
         f.write(data)
@@ -473,9 +510,349 @@ def write_csv(path: Path, fieldnames: list[str], rows: Iterable[dict[str, Any]])
             os.fsync(f.fileno())
         except OSError:
             pass
+    return path
+
+
+def write_csv(path: Path, fieldnames: list[str], rows: Iterable[dict[str, Any]]) -> Path:
+    """Write a canonical CSV with explicit LF line endings and fsync.
+
+    Intended bytes are captured when ``capture_csv_writes`` is active so
+    destination read-back can compare against the local source, not a
+    working-copy stand-in for `{userDatastore}`.
+    """
+    data = serialize_csv(fieldnames, rows)
+    _write_bytes(path, data)
     if _WRITE_CAPTURE is not None:
         _WRITE_CAPTURE.append(CsvWriteRecord(path=path, data=data))
     return path
+
+
+def table_stem(table_name: str) -> str:
+    name = Path(table_name).name
+    return name[:-4] if name.lower().endswith(".csv") else name
+
+
+def parts_manifest_path(directory: Path, table_name: str) -> Path:
+    return directory / f"{table_stem(table_name)}.parts.json"
+
+
+def canonical_table_exists(directory: Path, table_name: str) -> bool:
+    """True when a single-file CSV or a parts manifest is present."""
+    directory = Path(directory)
+    name = Path(table_name).name
+    return (directory / name).is_file() or parts_manifest_path(directory, name).is_file()
+
+
+def _iter_table_artifacts(directory: Path, table_name: str) -> list[Path]:
+    directory = Path(directory)
+    name = Path(table_name).name
+    stem = table_stem(name)
+    found: list[Path] = []
+    single = directory / name
+    if single.exists():
+        found.append(single)
+    manifest = parts_manifest_path(directory, name)
+    if manifest.exists():
+        found.append(manifest)
+    if directory.is_dir():
+        for path in sorted(directory.glob(f"{stem}.g*.part-*.csv")):
+            found.append(path)
+    return found
+
+
+def _cleanup_table_artifacts(directory: Path, table_name: str, keep: set[str]) -> None:
+    for path in _iter_table_artifacts(directory, table_name):
+        if path.name not in keep and path.exists():
+            path.unlink()
+
+
+def _split_rows_for_budget(
+    fieldnames: list[str],
+    rows: list[dict[str, Any]],
+    max_file_bytes: int,
+) -> list[list[dict[str, Any]]]:
+    """Pack complete CSV records into parts that stay within ``max_file_bytes``.
+
+    A single data row whose encoded size (with header) exceeds the budget is
+    still emitted as its own part — records are never split mid-row.
+    """
+    header = serialize_csv(fieldnames, [])
+    header_len = len(header)
+    parts: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    current_size = header_len
+    for row in rows:
+        row_bytes = serialize_csv(fieldnames, [row])[header_len:]
+        needed = current_size + len(row_bytes)
+        if current and needed > max_file_bytes:
+            parts.append(current)
+            current = []
+            current_size = header_len
+        current.append(row)
+        current_size += len(row_bytes)
+    if current or not parts:
+        parts.append(current)
+    return parts
+
+
+def _new_generation(logical_sha256: str) -> str:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    return f"{stamp}{logical_sha256[:8]}"
+
+
+def write_canonical_csv(
+    path: Path,
+    fieldnames: list[str],
+    rows: Iterable[dict[str, Any]],
+    max_file_bytes: int | None = None,
+) -> Path:
+    """Write a canonical table as a single CSV or as generation-tagged shards.
+
+    When ``max_file_bytes`` is ``None`` or ``0``, or the serialized table is
+    within budget, a single ``<stem>.csv`` is written and any prior shards are
+    removed. Larger tables are split on complete records into LF-only parts
+    with a ``<stem>.parts.json`` manifest (parts first, manifest last).
+    """
+    path = Path(path)
+    row_list = [{k: row.get(k, "") for k in fieldnames} for row in rows]
+    data = serialize_csv(fieldnames, row_list)
+    if _WRITE_CAPTURE is not None:
+        _WRITE_CAPTURE.append(CsvWriteRecord(path=path, data=data))
+    budget = int(max_file_bytes) if max_file_bytes else 0
+    if budget <= 0 or len(data) <= budget:
+        _cleanup_table_artifacts(path.parent, path.name, keep={path.name})
+        return _write_bytes(path, data)
+
+    logical_sha = sha256_hex(data)
+    generation = _new_generation(logical_sha)
+    stem = table_stem(path.name)
+    part_row_groups = _split_rows_for_budget(fieldnames, row_list, budget)
+    part_entries: list[dict[str, Any]] = []
+    keep: set[str] = set()
+    for index, group in enumerate(part_row_groups, start=1):
+        filename = f"{stem}.g{generation}.part-{index:03d}.csv"
+        part_path = path.parent / filename
+        part_bytes = serialize_csv(fieldnames, group)
+        _write_bytes(part_path, part_bytes)
+        keep.add(filename)
+        part_entries.append(
+            {
+                "filename": filename,
+                "bytes": len(part_bytes),
+                "dataRows": len(group),
+                "sha256": sha256_hex(part_bytes),
+            }
+        )
+    manifest = {
+        "table": path.name,
+        "generation": generation,
+        "logicalSha256": logical_sha,
+        "logicalBytes": len(data),
+        "totalDataRows": len(row_list),
+        "header": list(fieldnames),
+        "parts": part_entries,
+    }
+    manifest_name = f"{stem}.parts.json"
+    manifest_path = path.parent / manifest_name
+    payload = json.dumps(manifest, indent=2) + "\n"
+    _write_bytes(manifest_path, payload.encode("utf-8"))
+    keep.add(manifest_name)
+    _cleanup_table_artifacts(path.parent, path.name, keep=keep)
+    return manifest_path
+
+
+def _load_parts_manifest(manifest_path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CanonicalShardError(
+            f"{manifest_path.name} is not a readable parts manifest: {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise CanonicalShardError(f"{manifest_path.name} is not a JSON object")
+    return data
+
+
+def _reconstruct_logical_csv(directory: Path, manifest: dict[str, Any], table_name: str) -> bytes:
+    """Rebuild logical CSV bytes from a parts manifest. Fail closed on any anomaly."""
+    expected_table = manifest.get("table") or table_name
+    parts = manifest.get("parts")
+    header = manifest.get("header")
+    if not isinstance(parts, list) or not parts:
+        raise CanonicalShardError(f"{expected_table}: parts manifest lists no parts")
+    if not isinstance(header, list) or not header:
+        raise CanonicalShardError(f"{expected_table}: parts manifest is missing header")
+    expected_header_line = serialize_csv([str(h) for h in header], [])
+    header_line: bytes | None = None
+    bodies: list[bytes] = []
+    total_rows = 0
+    for index, part in enumerate(parts, start=1):
+        filename = str(part.get("filename") or "")
+        if not filename:
+            raise CanonicalShardError(f"{expected_table}: part {index} is missing filename")
+        part_path = directory / filename
+        if not part_path.is_file():
+            raise CanonicalShardError(
+                f"{expected_table}: missing part file {filename}"
+            )
+        raw = part_path.read_bytes()
+        if not raw:
+            raise CanonicalShardError(f"{expected_table}: part {filename} is 0 bytes")
+        if is_placeholder_bytes(raw):
+            raise CanonicalShardError(
+                f"{expected_table}: part {filename} is placeholder-only"
+            )
+        first_nl = raw.find(b"\n")
+        if first_nl < 0:
+            raise CanonicalShardError(
+                f"{expected_table}: part {filename} is missing a header line"
+            )
+        part_header = raw[: first_nl + 1]
+        part_body = raw[first_nl + 1 :]
+        if part_header != expected_header_line:
+            raise CanonicalShardError(
+                f"{expected_table}: part {filename} header does not match manifest"
+            )
+        expected_bytes = part.get("bytes")
+        if expected_bytes is not None and int(expected_bytes) != len(raw):
+            raise CanonicalShardError(
+                f"{expected_table}: part {filename} byte-size mismatch: "
+                f"expected {expected_bytes} != actual {len(raw)}"
+            )
+        expected_sha = str(part.get("sha256") or "")
+        actual_sha = sha256_hex(raw)
+        if expected_sha and expected_sha != actual_sha:
+            raise CanonicalShardError(
+                f"{expected_table}: part {filename} SHA-256 mismatch: "
+                f"expected {expected_sha} != actual {actual_sha}"
+            )
+        if header_line is None:
+            header_line = part_header
+        elif part_header != header_line:
+            raise CanonicalShardError(
+                f"{expected_table}: part {filename} header does not match prior parts"
+            )
+        data_rows = int(part.get("dataRows") or 0)
+        actual_rows = part_body.count(b"\n") if part_body else 0
+        if data_rows and actual_rows != data_rows:
+            raise CanonicalShardError(
+                f"{expected_table}: part {filename} dataRows {data_rows} != actual {actual_rows}"
+            )
+        total_rows += actual_rows
+        bodies.append(part_body)
+    logical = (header_line or expected_header_line) + b"".join(bodies)
+    logical_sha = str(manifest.get("logicalSha256") or "")
+    if logical_sha and logical_sha != sha256_hex(logical):
+        raise CanonicalShardError(
+            f"{expected_table}: reconstructed logical SHA-256 does not match manifest"
+        )
+    logical_bytes = manifest.get("logicalBytes")
+    if logical_bytes is not None and int(logical_bytes) != len(logical):
+        raise CanonicalShardError(
+            f"{expected_table}: reconstructed logicalBytes {logical_bytes} != actual {len(logical)}"
+        )
+    declared_rows = manifest.get("totalDataRows")
+    if declared_rows is not None and int(declared_rows) != total_rows:
+        raise CanonicalShardError(
+            f"{expected_table}: reconstructed totalDataRows {declared_rows} != actual {total_rows}"
+        )
+    return logical
+
+
+def canonical_physical_files(directory: Path, table_name: str) -> list[Path]:
+    """Physical files for a table in upload order (data parts, then manifest)."""
+    directory = Path(directory)
+    name = Path(table_name).name
+    manifest_path = parts_manifest_path(directory, name)
+    single = directory / name
+    if manifest_path.is_file():
+        manifest = _load_parts_manifest(manifest_path)
+        files: list[Path] = []
+        for part in manifest.get("parts") or []:
+            filename = str(part.get("filename") or "")
+            if filename:
+                files.append(directory / filename)
+        files.append(manifest_path)
+        return files
+    if single.is_file():
+        return [single]
+    return []
+
+
+def logical_canonical_bytes(directory: Path, table_name: str) -> bytes:
+    """Return logical CSV bytes for a table (single file or reconstructed shards)."""
+    directory = Path(directory)
+    name = Path(table_name).name
+    single = directory / name
+    manifest_path = parts_manifest_path(directory, name)
+    if manifest_path.is_file() and single.is_file():
+        manifest = _load_parts_manifest(manifest_path)
+        logical = _reconstruct_logical_csv(directory, manifest, name)
+        single_bytes = single.read_bytes()
+        if sha256_hex(single_bytes) == sha256_hex(logical) and len(single_bytes) == len(logical):
+            return logical
+        raise CanonicalShardError(
+            f"{name}: conflicting single-file CSV and {manifest_path.name} "
+            "(logical SHA-256 / bytes do not match). Remove one before reading."
+        )
+    if manifest_path.is_file():
+        manifest = _load_parts_manifest(manifest_path)
+        declared = str(manifest.get("table") or name)
+        if declared != name:
+            raise CanonicalShardError(
+                f"{manifest_path.name} table {declared!r} does not match {name!r}"
+            )
+        return _reconstruct_logical_csv(directory, manifest, name)
+    if single.is_file():
+        return single.read_bytes()
+    return b""
+
+
+def read_canonical_table(directory: Path, table_name: str) -> list[dict[str, str]]:
+    data = logical_canonical_bytes(directory, table_name)
+    if not data:
+        return []
+    return _parse_csv_bytes(data)
+
+
+def read_table_csv(path: Path) -> list[dict[str, str]]:
+    """Read ``path`` as a (possibly sharded) CSV table."""
+    path = Path(path)
+    if path.suffix.lower() != ".csv":
+        if not path.is_file():
+            return []
+        return _parse_csv_bytes(path.read_bytes())
+    directory = path.parent
+    name = path.name
+    manifest_path = parts_manifest_path(directory, name)
+    if manifest_path.is_file() or path.is_file():
+        return read_canonical_table(directory, name)
+    return []
+
+
+def canonical_row_count(directory: Path, table_name: str) -> int:
+    return len(read_canonical_table(directory, table_name))
+
+
+def canonical_logical_sha256(directory: Path, table_name: str) -> str:
+    data = logical_canonical_bytes(directory, table_name)
+    return sha256_hex(data) if data else ""
+
+
+def verify_canonical_table(directory: Path, table_name: str) -> list[str]:
+    """Return error strings for a missing or corrupt canonical table; empty = ok."""
+    name = Path(table_name).name
+    if not canonical_table_exists(directory, name):
+        return [f"{name} is missing"]
+    try:
+        data = logical_canonical_bytes(directory, name)
+    except CanonicalShardError as exc:
+        return [str(exc)]
+    if not data:
+        return [f"{name} is missing"]
+    if is_placeholder_bytes(data):
+        return [f"{name} is placeholder-only"]
+    return []
 
 
 def is_placeholder_bytes(data: bytes) -> bool:
@@ -488,7 +865,12 @@ def is_placeholder_bytes(data: bytes) -> bool:
     if not stripped:
         return False
     lower = stripped.lower().replace(b"\r", b"").replace(b"\n", b"")
-    return lower == b"placeholder" or (lower.startswith(b"placeholder") and len(stripped) <= 24)
+    if lower == b"placeholder" or (lower.startswith(b"placeholder") and len(stripped) <= 24):
+        return True
+    # Unresolved shell substitutions such as ``$(cat local.csv)`` are not real files.
+    if b"$(cat" in lower or lower.startswith(b"$("):
+        return True
+    return False
 
 
 def sha256_hex(data: bytes) -> str:
@@ -513,9 +895,18 @@ def verify_csv_readback(
     Returns error strings; empty list means the file verified.
     """
     name = path.name
-    if not path.is_file():
+    data = b""
+    if path.suffix.lower() == ".csv" and (
+        path.is_file() or parts_manifest_path(path.parent, name).is_file()
+    ):
+        try:
+            data = logical_canonical_bytes(path.parent, name)
+        except CanonicalShardError as exc:
+            return [str(exc)]
+    elif path.is_file():
+        data = path.read_bytes()
+    else:
         return [f"{name} is missing at destination"]
-    data = path.read_bytes()
     if not data:
         return [f"{name} is 0 bytes at destination; expected at least CSV headers"]
     if is_placeholder_bytes(data):
@@ -525,10 +916,8 @@ def verify_csv_readback(
     digest = sha256_hex(data)
     if len(digest) != 64:
         return [f"{name} SHA-256 read-back failed"]
-    rows = read_csv(path)
-    header: list[str] = []
-    with path.open(encoding="utf-8-sig", newline="") as f:
-        header = next(csv.reader(f), [])
+    rows = _parse_csv_bytes(data)
+    header = _header_from_csv_bytes(data)
     errors: list[str] = []
     if expected_headers:
         missing = [h for h in expected_headers if h not in header]
@@ -666,7 +1055,7 @@ def render_persistence_table(rows: list[dict[str, str]]) -> str:
 
 
 def load_canonical(datastore: Path, name: str) -> list[dict[str, str]]:
-    return read_csv(canonical_dir(datastore) / name)
+    return read_canonical_table(canonical_dir(datastore), name)
 
 
 def date_range_for_table(rows: list[dict[str, str]], table_name: str) -> tuple[str, str]:

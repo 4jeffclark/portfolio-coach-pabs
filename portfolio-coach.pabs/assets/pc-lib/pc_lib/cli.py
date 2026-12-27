@@ -26,6 +26,10 @@ class SkillArgs:
     input_dir: Path | None = None
     evaluation: bool = False
     auto_confirm: bool = False
+    max_file_bytes: int = 40000
+    remote_verified: bool = False
+    transfer_plan: Path | None = None
+    remote_snapshot: Path | None = None
 
 
 @dataclass
@@ -81,6 +85,28 @@ def build_parser(skill_id: str) -> argparse.ArgumentParser:
         default="false",
         help="auto-confirm mapping handoffs (composition runner)",
     )
+    p.add_argument(
+        "--max-file-bytes",
+        type=int,
+        default=40000,
+        help="shard canonical CSVs larger than this many bytes (0 disables; datastore-ingest)",
+    )
+    p.add_argument(
+        "--remote-verified",
+        choices=("true", "false"),
+        default="false",
+        help="caller already ran verify-persistence against a remote snapshot",
+    )
+    p.add_argument(
+        "--transfer-plan",
+        type=Path,
+        help="TransferPlan.json for remote persistence verification",
+    )
+    p.add_argument(
+        "--remote-snapshot",
+        type=Path,
+        help="freshly downloaded remote {userDatastore} snapshot directory",
+    )
     return p
 
 
@@ -101,6 +127,10 @@ def parse_args(skill_id: str, argv: list[str] | None = None) -> SkillArgs:
         input_dir=ns.input_dir.expanduser().resolve() if ns.input_dir else None,
         evaluation=ns.evaluation == "true",
         auto_confirm=ns.auto_confirm == "true",
+        max_file_bytes=int(ns.max_file_bytes),
+        remote_verified=ns.remote_verified == "true",
+        transfer_plan=ns.transfer_plan.expanduser().resolve() if ns.transfer_plan else None,
+        remote_snapshot=ns.remote_snapshot.expanduser().resolve() if ns.remote_snapshot else None,
     )
 
 
@@ -138,3 +168,73 @@ def run_main(skill_id: str, run_fn: Callable[[SkillArgs], SkillResult], argv: li
             pass
         print(str(exc), file=sys.stderr)
         return 1
+
+
+def build_verify_persistence_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="verify-persistence",
+        description=(
+            "Compare TransferPlan.json against a freshly downloaded remote "
+            "{userDatastore} snapshot. Never self-attest persistence from a local copy."
+        ),
+    )
+    p.add_argument("--plan", required=True, type=Path, help="path to TransferPlan.json")
+    p.add_argument(
+        "--remote-snapshot",
+        required=True,
+        type=Path,
+        help="directory containing a freshly downloaded remote userDatastore snapshot",
+    )
+    p.add_argument(
+        "--output",
+        type=Path,
+        help="PersistenceVerification.csv output path (default: <snapshot>/PersistenceVerification.csv)",
+    )
+    return p
+
+
+def verify_persistence_main(argv: list[str] | None = None) -> int:
+    from pc_lib.transfer_plan import (
+        load_transfer_plan,
+        verify_transfer_plan,
+        write_persistence_verification,
+    )
+
+    ns = build_verify_persistence_parser().parse_args(argv)
+    plan_path = ns.plan.expanduser().resolve()
+    snapshot = ns.remote_snapshot.expanduser().resolve()
+    output = (
+        ns.output.expanduser().resolve()
+        if ns.output
+        else snapshot / "PersistenceVerification.csv"
+    )
+    try:
+        plan = load_transfer_plan(plan_path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"verify-persistence: cannot read plan: {exc}", file=sys.stderr)
+        return 1
+    ok, rows, errors = verify_transfer_plan(plan, snapshot)
+    write_persistence_verification(output, rows)
+    for err in errors:
+        print(err, file=sys.stderr)
+    if not ok:
+        print("verify-persistence: persistenceVerified=False", file=sys.stderr)
+        return 1
+    print("verify-persistence: persistenceVerified=True")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "verify-persistence":
+        return verify_persistence_main(args[1:])
+    print(
+        "usage: python -m pc_lib.cli verify-persistence --plan TransferPlan.json "
+        "--remote-snapshot DIR [--output PersistenceVerification.csv]",
+        file=sys.stderr,
+    )
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

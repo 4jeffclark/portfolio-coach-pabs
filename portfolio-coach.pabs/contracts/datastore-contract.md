@@ -536,7 +536,13 @@ Before period selection or analysis, verify at minimum:
 
 State any validation failure, partial merge, or parser limitation explicitly before proceeding.
 
-After writing canonical tables to remote/cloud storage, **fresh-read** every expected file from the actual remote `{userDatastore}` destination (never a local working copy). Confirm CSV headers, exact row count, **exact SHA-256 equality**, and **exact byte-size equality** versus the local source. Empty tables must be written with standard column headers and LF line endings (never a bare CRLF / 0-byte file). Existence and non-zero size are not enough — an 11-byte `placeholder` file or a 0-byte Drive write must fail the run. Record the local-vs-destination comparison table. Overall pass requires `localValidationPass` **and** `persistenceVerified`.
+After writing canonical tables to remote/cloud storage, **do not self-attest** `persistenceVerified` from the local working copy. `datastore-ingest` emits `TransferPlan.json` listing every physical file that must exist in remote `{userDatastore}` and leaves `persistenceVerified=false` until `verify-persistence --plan TransferPlan.json --remote-snapshot <dir>` confirms a **freshly downloaded** remote snapshot (exact SHA-256 **and** exact byte-size for every planned file). Missing, 0-byte, placeholder (`placeholder` or unresolved `$(cat ...)`), or hash-mismatched files fail closed.
+
+When session attachments already sit in remote `{userDatastore}/inputs/`, connectors with server-side `copy_file` **must** stage raw exports with `action: copy_from_input` (`sourceRelativePath: inputs/<name>`) instead of re-uploading inline text.
+
+Canonical CSVs larger than `--max-file-bytes` (default `40000`; `0` disables) are split on complete records into generation-tagged LF-only parts (`<stem>.g<generation>.part-001.csv`, …) plus `<stem>.parts.json`. Upload data parts first and the `.parts.json` manifest **last**. Readers reconstruct the logical table from either `<stem>.csv` or the manifest + listed parts and fail closed on missing/corrupt shards. Empty tables must still be written with standard column headers and LF line endings.
+
+Overall local pass is `localValidationPass`. `persistenceVerified` is a separate remote read-back flag and is never inferred by comparing a file to itself.
 
 `ingestion_manifest.csv` `OriginalFileName` is the original uploaded filename (for example `PortfolioDownload7732.csv`), not the timestamped staged name.
 

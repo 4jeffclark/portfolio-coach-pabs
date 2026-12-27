@@ -13,7 +13,7 @@ confirmation handoffs:
 CLI::
 
     python -m pc_lib.composition_runner --datastore DIR --workspace DIR \\
-        --period-start YYYYMMDD --period-end YYYYMMDD --auto-confirm
+        --period-start YYYYMMDD --period-end YYYYMMDD --auto-confirm true
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 from pc_lib.cli import SkillArgs, SkillResult
 from pc_lib.pack_meta import pack_metadata
+from pc_lib.validation import collect_datastore_integrity_errors
 from pc_lib.skills import (
     holdings_map_confirmation,
     holdings_standards_map,
@@ -100,6 +101,18 @@ def run_composition_pipeline(args: SkillArgs, auto_confirm: bool = True) -> Pipe
     pipeline = PipelineResult(status="ok", metrics=pack_metadata())
     pipeline.metrics["autoConfirm"] = auto_confirm
     pipeline.metrics["steps"] = ",".join(COMPOSITION_STEP_IDS)
+    pipeline.metrics["validationPass"] = True
+
+    integrity = collect_datastore_integrity_errors(args.datastore)
+    if integrity:
+        pipeline.status = "error"
+        pipeline.messages.extend(integrity)
+        pipeline.metrics["validationPass"] = False
+        pipeline.metrics["integrityErrors"] = "; ".join(integrity)
+        pipeline.messages.append(
+            "Fail-closed: datastore integrity check failed (canonical shards or raw hashes)."
+        )
+        return pipeline
 
     for step_id in COMPOSITION_STEP_IDS:
         if (
@@ -198,8 +211,11 @@ def main(argv: list[str] | None = None) -> int:
     out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     for msg in result.messages:
         print(msg, file=sys.stderr)
-    if result.status != "ok":
+    validation_pass = bool(result.metrics.get("validationPass"))
+    if result.status != "ok" or not validation_pass:
         print(f"composition-runner: {result.status}", file=sys.stderr)
+        if not validation_pass:
+            print("composition-runner: validationPass=False", file=sys.stderr)
         return 1
     return 0
 

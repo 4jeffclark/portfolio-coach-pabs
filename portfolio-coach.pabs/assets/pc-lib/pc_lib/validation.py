@@ -12,7 +12,17 @@ from typing import Any
 
 import re
 from pc_lib.analytics import symbols_from_positions, total_market_value
-from pc_lib.canonical import parse_float
+from pc_lib.canonical import (
+    CANONICAL_TABLES,
+    CanonicalShardError,
+    canonical_dir,
+    canonical_table_exists,
+    file_sha256_hex,
+    load_canonical,
+    parse_float,
+    raw_dir,
+    verify_canonical_table,
+)
 
 
 def hashes_match(expected: str, actual: str) -> bool:
@@ -97,8 +107,7 @@ def collect_fail_closed_errors(
         errors.append(f"raw export {stored or '(unnamed)'} parsed to 0 rows")
 
     if _raw_portfolio_present(raw_etrade):
-        pos_path = canonical / "positions_lot_level.csv"
-        if not pos_path.is_file():
+        if not canonical_table_exists(canonical, "positions_lot_level.csv"):
             errors.append(
                 "required canonical file positions_lot_level.csv is missing "
                 "while portfolio raw exports exist"
@@ -110,11 +119,10 @@ def collect_fail_closed_errors(
             )
         expect_cash = raw_portfolio_has_cash_marker(raw_etrade) if cash_expected is None else cash_expected
         if expect_cash:
-            cash_path = canonical / "cash.csv"
             deposits = [
                 r for r in cash_rows if (r.get("CashConcept") or "") == "PortfolioCashOnDeposit"
             ]
-            if not cash_path.is_file():
+            if not canonical_table_exists(canonical, "cash.csv"):
                 errors.append(
                     "required canonical file cash.csv is missing while portfolio "
                     "raw exports contain CASH"
@@ -165,6 +173,66 @@ def validation_metrics(errors: list[str], orders_dedup: int, history_dedup: int)
         "ordersDedupViolations": str(orders_dedup),
         "accountHistoryDedupViolations": str(history_dedup),
     }
+
+
+def collect_datastore_integrity_errors(datastore: Path) -> list[str]:
+    """Fail-closed checks for sharded canonical tables and raw SourceHash.
+
+    Missing tables are reported only when a parts manifest or file is corrupt,
+    or when a present ingestion_manifest.csv row fails a raw hash check.
+    Empty/absent optional tables do not fail composition on a minimal datastore.
+    """
+    errors: list[str] = []
+    try:
+        canon = canonical_dir(datastore)
+        raw_root = raw_dir(datastore)
+    except Exception as exc:  # noqa: BLE001
+        return [f"datastore layout is unusable: {exc}"]
+
+    if canon.is_dir():
+        for path in sorted(canon.glob("*.parts.json")):
+            table = path.name[: -len(".parts.json")] + ".csv"
+            errors.extend(verify_canonical_table(canon, table))
+        for table in CANONICAL_TABLES:
+            single = canon / table
+            if single.is_file() and not (canon / f"{Path(table).stem}.parts.json").is_file():
+                if is_placeholder_bytes_safe(single):
+                    errors.append(f"{table} is placeholder-only")
+
+    try:
+        manifest_rows = load_canonical(datastore, "ingestion_manifest.csv")
+    except CanonicalShardError as exc:
+        errors.append(str(exc))
+        manifest_rows = []
+
+    root = datastore.expanduser().resolve()
+    for row in manifest_rows:
+        stored = (row.get("RawStoredPath") or "").replace("\\", "/").strip().lstrip("./")
+        expected = (row.get("SourceHash") or "").strip()
+        if not stored or not expected:
+            continue
+        path = root / stored
+        if not path.is_file():
+            # layout-relative fallback
+            path = raw_root / Path(stored).name
+        if not path.is_file():
+            errors.append(f"raw file {stored} listed in ingestion_manifest.csv is missing")
+            continue
+        actual = file_sha256_hex(path)
+        if not hashes_match(expected, actual):
+            errors.append(
+                f"raw file {stored} SHA-256 {actual} does not match manifest SourceHash {expected}"
+            )
+    return errors
+
+
+def is_placeholder_bytes_safe(path: Path) -> bool:
+    from pc_lib.canonical import is_placeholder_bytes
+
+    try:
+        return is_placeholder_bytes(path.read_bytes())
+    except OSError:
+        return False
 
 
 def parse_reported_total(value: str | None) -> float | None:

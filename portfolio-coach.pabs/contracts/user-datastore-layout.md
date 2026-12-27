@@ -43,6 +43,14 @@ Supported export types: `balances`, `account_history`, `orders`, `portfolio_lot_
 
 `{userDatastore}/data/canonical/` — normalized CSV tables per [`datastore-contract.md`](datastore-contract.md).
 
+Each of the 10 contract tables may be stored as a single `<stem>.csv` **or** as generation-tagged shards (`<stem>.g<generation>.part-NNN.csv`) plus `<stem>.parts.json`. Helpers in `pc-lib` read either shape transparently. Do not mix an old generation's parts with a new rebuild.
+
+## Persistence and Drive uploads
+
+- Raw staging from `{userDatastore}/inputs/` should use server-side `copy_file` when the connector supports it (`TransferPlan.json` `action: copy_from_input`).
+- Canonical tables that exceed `--max-file-bytes 40000` are uploaded as plain-CSV parts, then the `.parts.json` manifest last.
+- `persistenceVerified` is true only after `verify-persistence` against a freshly downloaded remote snapshot. Never set it by hashing the local working copy against itself.
+
 ## Knowledge
 
 `{userDatastore}/data/knowledge/` — durable portfolio memory per [`persistent-knowledge-model.md`](persistent-knowledge-model.md). Legacy `{userDatastore}/knowledge/` at datastore root is still resolved when the standard path is absent.

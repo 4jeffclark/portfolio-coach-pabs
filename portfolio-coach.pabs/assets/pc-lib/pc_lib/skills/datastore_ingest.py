@@ -7,22 +7,14 @@ import json
 from pc_lib.analytics import mapping_universe
 from pc_lib.canonical import (
     ACCOUNT_HISTORY_DEDUP_KEYS,
-    ACCOUNT_HISTORY_FIELDS,
-    ACCOUNTS_FIELDS,
-    BALANCES_FIELDS,
-    CASH_FIELDS,
-    INGESTION_MANIFEST_FIELDS,
+    CANONICAL_TABLES,
+    DEFAULT_MAX_FILE_BYTES,
     ORDER_DEDUP_KEYS,
-    ORDERS_FIELDS,
-    PERSISTENCE_COMPARE_FIELDS,
-    POSITION_LOT_LEVEL_FIELDS,
+    CanonicalShardError,
     DatastoreLayoutError,
-    capture_csv_writes,
     load_canonical,
-    persistence_compare_row,
-    persistence_verified,
-    render_persistence_table,
     validate_layout,
+    verify_canonical_table,
     work_dir,
     write_csv,
 )
@@ -30,6 +22,7 @@ from pc_lib.pack_meta import pack_metadata
 from pc_lib.cli import SkillArgs, SkillResult
 from pc_lib.etrade_ingest import stage_inputs
 from pc_lib.etrade_rebuild import rebuild_canonical
+from pc_lib.transfer_plan import build_transfer_plan, write_transfer_plan
 from pc_lib.validation import collect_fail_closed_errors, validation_metrics
 
 
@@ -76,34 +69,42 @@ def run(args: SkillArgs) -> SkillResult:
     orders_before: list[dict[str, str]] = []
     try:
         positions_before = load_canonical(args.datastore, "positions_lot_level.csv")
-    except FileNotFoundError:
+    except (FileNotFoundError, CanonicalShardError):
         positions_before = []
     try:
         orders_before = load_canonical(args.datastore, "orders.csv")
-    except FileNotFoundError:
+    except (FileNotFoundError, CanonicalShardError):
         orders_before = []
     position_rows_before = len(positions_before)
     symbol_count_before = len(mapping_universe(positions_before, orders_before, None, None))
 
-    with capture_csv_writes() as csv_writes:
-        rebuild_stats = rebuild_canonical(args.datastore, layout)
+    max_file_bytes = getattr(args, "max_file_bytes", DEFAULT_MAX_FILE_BYTES)
+    rebuild_stats = rebuild_canonical(args.datastore, layout, max_file_bytes=max_file_bytes)
     messages.append(
         f"Rebuilt canonical tables at {rebuild_stats['rebuiltAtLocal']}: "
         f"{rebuild_stats['orderRows']} orders, {rebuild_stats['historyRows']} history rows, "
         f"{rebuild_stats.get('cashActivityDailyRows', 0)} cash-activity rows."
     )
 
-    orders = load_canonical(args.datastore, "orders.csv")
-    history = load_canonical(args.datastore, "account_history.csv")
-    positions_after = load_canonical(args.datastore, "positions_lot_level.csv")
-    cash_after = load_canonical(args.datastore, "cash.csv")
+    try:
+        orders = load_canonical(args.datastore, "orders.csv")
+        history = load_canonical(args.datastore, "account_history.csv")
+        positions_after = load_canonical(args.datastore, "positions_lot_level.csv")
+        cash_after = load_canonical(args.datastore, "cash.csv")
+        manifest_rows = load_canonical(args.datastore, "ingestion_manifest.csv")
+        shard_errors: list[str] = []
+    except CanonicalShardError as exc:
+        orders, history, positions_after, cash_after, manifest_rows = [], [], [], [], []
+        shard_errors = [str(exc)]
     position_rows_after = rebuild_stats.get("positionRows", len(positions_after))
     symbol_count_after = len(mapping_universe(positions_after, orders, None, None))
     symbol_count_delta = symbol_count_after - symbol_count_before
     orders_dedup = _dedup_violations(orders, list(ORDER_DEDUP_KEYS))
     history_dedup = _dedup_violations(history, list(ACCOUNT_HISTORY_DEDUP_KEYS))
-    range_start, range_end = _available_range(args.datastore)
-    manifest_rows = load_canonical(args.datastore, "ingestion_manifest.csv")
+    if shard_errors:
+        range_start, range_end = "", ""
+    else:
+        range_start, range_end = _available_range(args.datastore)
     fail_closed = collect_fail_closed_errors(
         raw_etrade=layout.raw_etrade,
         canonical=layout.canonical,
@@ -113,36 +114,14 @@ def run(args: SkillArgs) -> SkillResult:
         reported_totals=list(rebuild_stats.get("reportedTotals") or []),
         cash_rows=cash_after,
     )
+    fail_closed.extend(shard_errors)
+    for table in CANONICAL_TABLES:
+        fail_closed.extend(verify_canonical_table(layout.canonical, table))
     val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
     local_pass = val_metrics["validationPass"] == "True"
-
-    intended_by_path = {rec.path.resolve(): rec.data for rec in csv_writes}
-    persist_specs = (
-        (layout.canonical / "positions_lot_level.csv", POSITION_LOT_LEVEL_FIELDS, int(rebuild_stats.get("positionRows", 0))),
-        (layout.canonical / "accounts.csv", ACCOUNTS_FIELDS, int(rebuild_stats.get("accountRows", 0))),
-        (layout.canonical / "cash.csv", CASH_FIELDS, len(cash_after)),
-        (layout.canonical / "orders.csv", ORDERS_FIELDS, int(rebuild_stats.get("orderRows", 0))),
-        (layout.canonical / "account_history.csv", ACCOUNT_HISTORY_FIELDS, int(rebuild_stats.get("historyRows", 0))),
-        (layout.canonical / "balances.csv", BALANCES_FIELDS, int(rebuild_stats.get("balanceRows", 0))),
-        (layout.canonical / "ingestion_manifest.csv", INGESTION_MANIFEST_FIELDS, int(rebuild_stats.get("manifestRows", 0))),
-    )
-    persist_rows: list[dict[str, str]] = []
-    for path, headers, count in persist_specs:
-        persist_rows.append(
-            persistence_compare_row(
-                destination=path,
-                local_bytes=intended_by_path.get(path.resolve()),
-                expected_headers=headers,
-                expected_row_count=count,
-                kind="csv",
-            )
-        )
-    persist_ok = persistence_verified(persist_rows)
-    persist_errors = [r["Errors"] for r in persist_rows if r.get("Errors")]
-    if persist_errors:
-        fail_closed = list(fail_closed) + persist_errors
-        val_metrics = validation_metrics(fail_closed, orders_dedup, history_dedup)
-    overall_pass = local_pass and persist_ok
+    # Never self-attest remote persistence from this local working copy.
+    persist_ok = False
+    overall_pass = local_pass
     val_metrics["validationPass"] = str(overall_pass)
 
     merge_rows = staged or [{"OriginalFileName": "", "Action": "none", "Subfolder": "", "SourceHash": "", "StoredFileName": ""}]
@@ -151,6 +130,15 @@ def run(args: SkillArgs) -> SkillResult:
         ["OriginalFileName", "Action", "Subfolder", "SourceHash", "StoredFileName", "RawStoredPath"],
         [{**row, "RawStoredPath": row.get("RawStoredPath", "")} for row in merge_rows],
     )
+
+    plan = build_transfer_plan(
+        datastore=args.datastore,
+        raw_root=layout.raw_etrade,
+        canonical=layout.canonical,
+        staged=staged,
+        max_file_bytes=max_file_bytes,
+    )
+    plan_path = write_transfer_plan(out / "TransferPlan.json", plan)
 
     metrics = {
         "layoutResolved": layout.name,
@@ -177,9 +165,10 @@ def run(args: SkillArgs) -> SkillResult:
         "validationErrorCount": val_metrics["validationErrorCount"],
         "availableRangeStart": range_start,
         "availableRangeEnd": range_end,
+        "maxFileBytes": str(max_file_bytes if max_file_bytes else 0),
+        "transferPlanFiles": str(len(plan.get("files") or [])),
         **pack_metadata(),
     }
-    persist_path = write_csv(out / "PersistenceVerification.csv", PERSISTENCE_COMPARE_FIELDS, persist_rows)
     met_path = write_csv(out / "Metrics.csv", ["Metric", "Value"], [{"Metric": k, "Value": v} for k, v in metrics.items()])
 
     fragments = {
@@ -194,9 +183,8 @@ def run(args: SkillArgs) -> SkillResult:
             f"Order dedup violations: **{orders_dedup}**. "
             f"Account history dedup violations: **{history_dedup}**. "
             f"localValidationPass: **{'true' if local_pass else 'false'}**; "
-            f"persistenceVerified: **{'true' if persist_ok else 'false'}**; "
-            f"overall validationPass: **{'Pass' if overall_pass else 'Fail'}** "
-            f"(requires BOTH localValidationPass and persistenceVerified). "
+            f"persistenceVerified: **false** (pending remote `verify-persistence`); "
+            f"local validationPass: **{'Pass' if overall_pass else 'Fail'}**. "
             + (
                 f" Fail-closed reasons: {metrics['validationErrors']}."
                 if metrics.get("validationErrors")
@@ -207,9 +195,13 @@ def run(args: SkillArgs) -> SkillResult:
             f"(delta **{symbol_count_delta:+d}**; position rows **{position_rows_before}** → **{position_rows_after}**)."
         ),
         "section_persistence": (
-            "Destination read-back from `{userDatastore}` (fresh open; never a workspace "
-            "working copy). Exact SHA-256 and byte-size equality required.\n\n"
-            + render_persistence_table(persist_rows)
+            "`persistenceVerified` is **false** until `verify-persistence --plan TransferPlan.json "
+            "--remote-snapshot <dir>` confirms a freshly downloaded remote snapshot. "
+            "Do not self-attest persistence from this local working copy. "
+            "Raw files staged from `inputs/` use `action: copy_from_input` so connectors "
+            "with server-side `copy_file` never re-upload inline text. Canonical tables "
+            "larger than `--max-file-bytes` are plain-CSV shards (data parts first, "
+            "`.parts.json` last)."
         ),
         "section4_available_range": (
             f"Available activity range after rebuild: **{range_start}** → **{range_end}** "
@@ -221,20 +213,17 @@ def run(args: SkillArgs) -> SkillResult:
 
     if val_metrics["validationErrors"]:
         messages.append(f"Validation failed (fail-closed): {val_metrics['validationErrors']}")
-    if not persist_ok:
-        messages.append(
-            "Persistence verification failed: destination SHA-256/byte-size did not match "
-            "local source. A 0-byte or mismatched remote file fails the run."
-        )
+    messages.append(
+        "persistenceVerified=False pending verify-persistence against a freshly "
+        "downloaded remote snapshot (TransferPlan.json)."
+    )
     if not overall_pass:
-        messages.append(
-            "Overall pass requires localValidationPass AND persistenceVerified; run failed."
-        )
+        messages.append("Local validation failed (fail-closed).")
 
     return SkillResult(
         skill="datastore-ingest",
         status="ok" if overall_pass else "error",
-        artifacts=[str(merge_path), str(met_path), str(frag_path), str(persist_path)],
+        artifacts=[str(merge_path), str(met_path), str(frag_path), str(plan_path)],
         metrics=metrics,
         messages=messages,
     )

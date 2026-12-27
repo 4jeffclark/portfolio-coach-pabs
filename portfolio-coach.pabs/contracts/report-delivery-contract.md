@@ -66,23 +66,30 @@ Self-verify per [PABS post-run checklist](https://github.com/4jeffclark/portable
 
 ### Post-write persistence verification
 
-After writing canonical tables or a delivered report, **fresh-read** every expected file from the **actual remote `{userDatastore}` destination**. Never attest persistence from a local working copy, a workspace snapshot, or a self-attested `datastore-merge-complete` gate.
+After writing canonical tables or a delivered report, emit `TransferPlan.json` and **fresh-download** the remote `{userDatastore}` snapshot. Run:
 
-For every written canonical CSV and the delivered `.md` report:
+```text
+python -m pc_lib.cli verify-persistence --plan TransferPlan.json --remote-snapshot <dir> [--output PersistenceVerification.csv]
+```
 
-1. Re-open the destination path under `{userDatastore}` (new file handle; do not reuse the write buffer).
-2. Require **exact SHA-256 equality AND exact byte-size equality** between the local source bytes and the freshly read destination bytes.
-3. Reject 0-byte destinations, placeholder-only stubs (for example an 11-byte `placeholder` file), missing files, and headerless CSVs. Empty tables must still contain the contract column headers (LF line endings).
-4. Record the local-vs-destination byte-size and SHA-256 comparison table in the delivered report (`PersistenceVerification.csv` / report persistence section).
+Never attest persistence from a local working copy, a workspace snapshot, or a self-attested `datastore-merge-complete` gate. `datastore-ingest` always leaves `persistenceVerified=false` until this check passes.
+
+For every planned file (raw staged exports, all 10 canonical tables or their shard parts + `.parts.json` manifest, and delivered reports):
+
+1. Compare the freshly downloaded remote bytes to the plan: **exact SHA-256 equality AND exact byte-size equality**.
+2. Reject missing files, 0-byte destinations, placeholder stubs (`placeholder` or unresolved `$(cat ...)`), and hash mismatches.
+3. Record `PersistenceVerification.csv` (`RelativePath,ExpectedBytes,RemoteBytes,ExpectedSha256,RemoteSha256,Match`).
+
+When raw files already exist in remote `inputs/`, use server-side `copy_file` (`action: copy_from_input`) instead of inline re-upload. Canonical CSVs larger than `--max-file-bytes 40000` are uploaded as LF-only parts first, `.parts.json` last.
 
 Separate flags:
 
 | Flag | Meaning |
 | --- | --- |
 | `localValidationPass` | Schema, row counts, and fail-closed business rules on the intended write |
-| `persistenceVerified` | Fresh destination read-back matched local source (SHA-256 and byte size) for every expected file |
+| `persistenceVerified` | `verify-persistence` matched every planned file against a freshly downloaded remote snapshot |
 
-**Overall pass requires BOTH `true`.** A 0-byte or mismatched remote file must fail the run loudly (`validationPass: false`, skill `status: error`).
+A 0-byte or mismatched remote file must fail `verify-persistence` (non-zero exit, `persistenceVerified=false`). Downstream playbooks must not treat a local self-hash as remote proof.
 
 Downstream playbooks (`datastore-inventory`, `portfolio-composition-review`, and others) **must** read and validate the persisted remote `{userDatastore}` copy. They must not trust an unverified local copy or a self-attested `datastore-merge-complete` gate.
 

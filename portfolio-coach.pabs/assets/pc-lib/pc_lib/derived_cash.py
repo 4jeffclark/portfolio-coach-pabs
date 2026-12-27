@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from pc_lib.canonical import parse_float, write_csv
+from pc_lib.canonical import parse_float, write_canonical_csv
 
 INCOME_TYPES = frozenset(
     {"Dividend", "Qualified Dividend", "Interest", "Interest Income", "Margin Interest"}
@@ -392,14 +392,27 @@ def rebuild_derived_cash_tables(
     canon,
     history: list[dict[str, str]],
     cash_rows: list[dict[str, str]],
+    max_file_bytes: int | None = None,
 ) -> dict[str, int]:
     income_events = build_income_events(history)
     cash_activity_daily = build_cash_activity_daily(history)
     cash_balance_estimated = build_cash_balance_estimated(cash_activity_daily, cash_rows)
 
-    write_csv(canon / "income_events.csv", INCOME_EVENT_FIELDS, income_events)
-    write_csv(canon / "cash_activity_daily.csv", CASH_ACTIVITY_FIELDS, cash_activity_daily)
-    write_csv(canon / "cash_balance_estimated.csv", CASH_BALANCE_ESTIMATED_FIELDS, cash_balance_estimated)
+    write_canonical_csv(
+        canon / "income_events.csv", INCOME_EVENT_FIELDS, income_events, max_file_bytes=max_file_bytes
+    )
+    write_canonical_csv(
+        canon / "cash_activity_daily.csv",
+        CASH_ACTIVITY_FIELDS,
+        cash_activity_daily,
+        max_file_bytes=max_file_bytes,
+    )
+    write_canonical_csv(
+        canon / "cash_balance_estimated.csv",
+        CASH_BALANCE_ESTIMATED_FIELDS,
+        cash_balance_estimated,
+        max_file_bytes=max_file_bytes,
+    )
 
     return {
         "incomeEventRows": len(income_events),
