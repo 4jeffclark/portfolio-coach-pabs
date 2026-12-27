@@ -1,9 +1,18 @@
 """TransferPlan.json emission and remote persistence verification.
 
-Platform-neutral: connectors with server-side ``copy_file`` honor
-``action: copy_from_input`` so an 82 KB raw export already in remote
-``inputs/`` is never re-uploaded as inline text. ``persistenceVerified``
-is never self-attested from a local working copy.
+Platform-neutral three-tier persistence:
+
+1. Raw exports already in remote ``inputs/`` use server-side ``copy_file``
+   (``action: copy_from_input``) and are never re-uploaded as inline text.
+2. Small generated files (canonical tables and delivered ``.md`` reports
+   under ``inlineThresholdBytes``, default 5 KB) — or all files on
+   platforms with native file-path upload — upload directly.
+3. Large generated files on inline-only connectors set
+   ``needsUserAssistedUpload`` and include ``destFolderRelativePath``
+   (e.g. ``data/canonical``) so the agent can hand the user a download
+   link plus the exact landing-folder URL.
+
+``persistenceVerified`` is never self-attested from a local working copy.
 """
 
 from __future__ import annotations
@@ -25,6 +34,11 @@ from pc_lib.etrade_ingest import RAW_SUBFOLDERS
 
 TRANSFER_PLAN_SCHEMA_VERSION = "1"
 
+# Inline-only connectors (e.g. Grok Web / Google Drive text write) cannot
+# reliably transmit files larger than this. Generated files above the
+# threshold need a user-assisted upload into destFolderRelativePath.
+DEFAULT_INLINE_THRESHOLD_BYTES = 5120
+
 PERSISTENCE_VERIFICATION_FIELDS = [
     "RelativePath",
     "ExpectedBytes",
@@ -39,6 +53,20 @@ def datastore_relative(path: Path, datastore: Path) -> str:
     return path.resolve().relative_to(datastore.expanduser().resolve()).as_posix()
 
 
+def dest_folder_relative(dest_relative: str) -> str:
+    """Parent subfolder of a datastore-relative path (e.g. ``data/canonical``)."""
+    rel = (dest_relative or "").replace("\\", "/").strip().lstrip("/")
+    if not rel:
+        return ""
+    parent = Path(rel).parent.as_posix()
+    return "" if parent == "." else parent
+
+
+def dest_file_name(dest_relative: str) -> str:
+    rel = (dest_relative or "").replace("\\", "/").strip()
+    return Path(rel).name if rel else ""
+
+
 def _file_entry(
     *,
     dest_relative: str,
@@ -48,14 +76,22 @@ def _file_entry(
     upload_order: int,
     source_relative: str = "",
     table: str = "",
+    inline_threshold_bytes: int = DEFAULT_INLINE_THRESHOLD_BYTES,
 ) -> dict[str, Any]:
+    size = len(data)
+    folder = dest_folder_relative(dest_relative)
+    name = dest_file_name(dest_relative)
+    needs_handoff = action == "upload" and size > int(inline_threshold_bytes)
     entry: dict[str, Any] = {
         "kind": kind,
         "action": action,
         "destRelativePath": dest_relative,
-        "bytes": len(data),
+        "destFolderRelativePath": folder,
+        "destFileName": name,
+        "bytes": size,
         "sha256": sha256_hex(data),
         "uploadOrder": upload_order,
+        "needsUserAssistedUpload": needs_handoff,
     }
     if source_relative:
         entry["sourceRelativePath"] = source_relative
@@ -84,9 +120,22 @@ def build_transfer_plan(
     staged: list[dict[str, str]] | None = None,
     report_paths: Iterable[Path] | None = None,
     max_file_bytes: int | None = None,
+    inline_threshold_bytes: int | None = None,
 ) -> dict[str, Any]:
-    """List every physical file that must exist in remote ``{userDatastore}``."""
+    """List every physical file that must exist in remote ``{userDatastore}``.
+
+    Every generated file records ``destFolderRelativePath`` (the landing
+    subfolder, e.g. ``data/canonical``). Files with
+    ``needsUserAssistedUpload`` are larger than ``inlineThresholdBytes``
+    and must be placed in that subfolder by the user on inline-only
+    connectors — never only at the datastore root.
+    """
     datastore = datastore.expanduser().resolve()
+    threshold = (
+        int(inline_threshold_bytes)
+        if inline_threshold_bytes is not None
+        else DEFAULT_INLINE_THRESHOLD_BYTES
+    )
     staged = staged or []
     copy_by_dest: dict[str, str] = {}
     for row in staged:
@@ -117,6 +166,7 @@ def build_transfer_plan(
                 action=action,
                 upload_order=order,
                 source_relative=source,
+                inline_threshold_bytes=threshold,
             )
         )
 
@@ -139,6 +189,7 @@ def build_transfer_plan(
                     action="upload",
                     upload_order=order,
                     table=table,
+                    inline_threshold_bytes=threshold,
                 )
             )
 
@@ -158,6 +209,7 @@ def build_transfer_plan(
                 kind="report",
                 action="upload",
                 upload_order=order,
+                inline_threshold_bytes=threshold,
             )
         )
 
@@ -166,6 +218,7 @@ def build_transfer_plan(
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "persistenceVerified": False,
         "maxFileBytes": int(max_file_bytes) if max_file_bytes else 0,
+        "inlineThresholdBytes": threshold,
         "files": files,
     }
 

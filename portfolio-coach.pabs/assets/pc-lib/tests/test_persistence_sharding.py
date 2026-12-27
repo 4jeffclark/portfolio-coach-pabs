@@ -11,6 +11,7 @@ from pathlib import Path
 from pc_lib.canonical import (
     CANONICAL_TABLES,
     CanonicalShardError,
+    DEFAULT_MAX_FILE_BYTES,
     POSITION_LOT_LEVEL_FIELDS,
     ROW_TYPE_POSITION_SUMMARY,
     canonical_physical_files,
@@ -23,13 +24,15 @@ from pc_lib.canonical import (
     write_canonical_csv,
     write_csv,
 )
-from pc_lib.cli import SkillArgs, verify_persistence_main
+from pc_lib.cli import SkillArgs, parse_args, verify_persistence_main
 from pc_lib.composition_runner import main as composition_main
 from pc_lib.composition_runner import run_composition_pipeline
 from pc_lib.skills import datastore_ingest, datastore_inventory
 from pc_lib.transfer_plan import (
+    DEFAULT_INLINE_THRESHOLD_BYTES,
     PERSISTENCE_VERIFICATION_FIELDS,
     build_transfer_plan,
+    dest_folder_relative,
     load_transfer_plan,
     verify_transfer_plan,
 )
@@ -66,6 +69,16 @@ def _write_large_positions(directory: Path, n_rows: int = 80, max_file_bytes: in
 
 
 class ShardedCsvRoundTripTests(unittest.TestCase):
+    def test_default_max_file_bytes_is_zero(self) -> None:
+        self.assertEqual(DEFAULT_MAX_FILE_BYTES, 0)
+        self.assertEqual(SkillArgs(datastore=Path("."), workspace=Path(".")).max_file_bytes, 0)
+        with tempfile.TemporaryDirectory() as td:
+            args = parse_args(
+                "datastore-ingest",
+                ["--datastore", td, "--workspace", td],
+            )
+            self.assertEqual(args.max_file_bytes, 0)
+
     def test_small_file_stays_single(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "accounts.csv"
@@ -74,6 +87,15 @@ class ShardedCsvRoundTripTests(unittest.TestCase):
             self.assertTrue(path.is_file())
             self.assertFalse(parts_manifest_path(Path(td), "accounts.csv").is_file())
             self.assertEqual(read_csv(path), rows)
+
+    def test_default_write_never_shards(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            rows = [_position_row(i) for i in range(80)]
+            path = Path(td) / "positions_lot_level.csv"
+            write_canonical_csv(path, POSITION_LOT_LEVEL_FIELDS, rows)
+            self.assertTrue(path.is_file())
+            self.assertFalse(parts_manifest_path(Path(td), "positions_lot_level.csv").is_file())
+            self.assertEqual(len(read_csv(path)), 80)
 
     def test_none_or_zero_budget_never_shards(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -186,7 +208,7 @@ class ShardedCsvRoundTripTests(unittest.TestCase):
 
 
 class TransferPlanAndVerifyPersistenceTests(unittest.TestCase):
-    def _ingest(self, root: Path, max_file_bytes: int = 40000) -> object:
+    def _ingest(self, root: Path, max_file_bytes: int = 0) -> object:
         (root / "inputs").mkdir(parents=True, exist_ok=True)
         (root / "data" / "canonical").mkdir(parents=True, exist_ok=True)
         (root / "inputs" / "PortfolioDownload7732.csv").write_text(
@@ -217,15 +239,79 @@ class TransferPlanAndVerifyPersistenceTests(unittest.TestCase):
             self.assertTrue(
                 all(f["destRelativePath"].startswith("data/raw/etrade/") for f in copy_raw)
             )
+            self.assertTrue(
+                all(f["destFolderRelativePath"].startswith("data/raw/etrade/") for f in copy_raw)
+            )
+            self.assertTrue(all(not f["needsUserAssistedUpload"] for f in copy_raw))
             tables = {f.get("table") for f in files if f.get("table")}
             self.assertEqual(tables, set(CANONICAL_TABLES))
+            self.assertEqual(plan["inlineThresholdBytes"], DEFAULT_INLINE_THRESHOLD_BYTES)
             for table in CANONICAL_TABLES:
                 table_files = [f for f in files if f.get("table") == table]
                 self.assertTrue(table_files, table)
+                for entry in table_files:
+                    self.assertEqual(entry["destFolderRelativePath"], "data/canonical")
+                    self.assertTrue(entry["destFileName"])
+                    self.assertIn("needsUserAssistedUpload", entry)
                 if any(f["kind"] == "canonical_manifest" for f in table_files):
                     self.assertEqual(table_files[-1]["kind"], "canonical_manifest")
                     self.assertTrue(table_files[-1]["destRelativePath"].endswith(".parts.json"))
                     self.assertTrue(all(p["kind"] != "canonical_manifest" for p in table_files[:-1]))
+
+    def test_default_ingest_writes_single_file_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            result = self._ingest(root)
+            self.assertEqual(result.status, "ok", result.messages)
+            self.assertEqual(result.metrics["maxFileBytes"], "0")
+            canon = root / "data" / "canonical"
+            positions = canon / "positions_lot_level.csv"
+            self.assertTrue(positions.is_file())
+            self.assertFalse(parts_manifest_path(canon, "positions_lot_level.csv").is_file())
+            plan = json.loads(
+                (root / "workspace" / "datastore-ingest" / "TransferPlan.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(plan["maxFileBytes"], 0)
+            pos_entries = [f for f in plan["files"] if f.get("table") == "positions_lot_level.csv"]
+            self.assertEqual(len(pos_entries), 1)
+            self.assertEqual(pos_entries[0]["destRelativePath"], "data/canonical/positions_lot_level.csv")
+            self.assertEqual(pos_entries[0]["destFolderRelativePath"], "data/canonical")
+            self.assertEqual(pos_entries[0]["destFileName"], "positions_lot_level.csv")
+
+    def test_transfer_plan_landing_folder_for_large_generated_file(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            canon = root / "data" / "canonical"
+            raw = root / "data" / "raw" / "etrade" / "portfolio_lot_level"
+            canon.mkdir(parents=True)
+            raw.mkdir(parents=True)
+            (raw / "synth.csv").write_text(VIEW_SUMMARY_ALL_POSITIONS_CSV, encoding="utf-8")
+            path = _write_large_positions(canon, n_rows=200, max_file_bytes=0)
+            self.assertTrue(path.is_file())
+            self.assertGreater(path.stat().st_size, DEFAULT_INLINE_THRESHOLD_BYTES)
+            self.assertFalse(parts_manifest_path(canon, "positions_lot_level.csv").is_file())
+            plan = build_transfer_plan(
+                datastore=root,
+                raw_root=root / "data" / "raw" / "etrade",
+                canonical=canon,
+                max_file_bytes=0,
+            )
+            self.assertEqual(plan["inlineThresholdBytes"], DEFAULT_INLINE_THRESHOLD_BYTES)
+            pos = [f for f in plan["files"] if f.get("destFileName") == "positions_lot_level.csv"]
+            self.assertEqual(len(pos), 1)
+            entry = pos[0]
+            self.assertEqual(entry["destFolderRelativePath"], "data/canonical")
+            self.assertEqual(dest_folder_relative(entry["destRelativePath"]), "data/canonical")
+            self.assertTrue(entry["needsUserAssistedUpload"])
+            self.assertGreater(entry["bytes"], DEFAULT_INLINE_THRESHOLD_BYTES)
+            small = [
+                f
+                for f in plan["files"]
+                if f.get("action") == "upload" and f["bytes"] <= DEFAULT_INLINE_THRESHOLD_BYTES
+            ]
+            self.assertTrue(all(not f["needsUserAssistedUpload"] for f in small))
 
     def test_verify_persistence_pass_and_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as td:

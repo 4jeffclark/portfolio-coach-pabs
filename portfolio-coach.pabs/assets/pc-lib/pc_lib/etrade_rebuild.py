@@ -1068,7 +1068,7 @@ def _date_range(rows: list[dict[str, str]], col: str) -> tuple[str, str]:
 def rebuild_canonical(
     datastore: Path,
     layout: ResolvedLayout,
-    max_file_bytes: int | None = None,
+    max_file_bytes: int = 0,
 ) -> dict[str, Any]:
     """Rebuild canonical tables from all raw E*TRADE exports."""
     rebuilt_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

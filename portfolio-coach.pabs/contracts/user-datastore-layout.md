@@ -48,7 +48,8 @@ Each of the 10 contract tables may be stored as a single `<stem>.csv` **or** as 
 ## Persistence and Drive uploads
 
 - Raw staging from `{userDatastore}/inputs/` should use server-side `copy_file` when the connector supports it (`TransferPlan.json` `action: copy_from_input`).
-- Canonical tables that exceed `--max-file-bytes 40000` are uploaded as plain-CSV parts, then the `.parts.json` manifest last.
+- Canonical tables are single CSVs by default (`--max-file-bytes 0`). Opt in to plain-CSV parts (then `.parts.json` last) with `--max-file-bytes N` (`N > 0`).
+- Large generated files on inline-only connectors use `needsUserAssistedUpload` plus `destFolderRelativePath` (e.g. `data/canonical`) so the user can drop the file in that landing folder. See [`report-delivery-contract.md`](report-delivery-contract.md).
 - `persistenceVerified` is true only after `verify-persistence` against a freshly downloaded remote snapshot. Never set it by hashing the local working copy against itself.
 
 ## Knowledge

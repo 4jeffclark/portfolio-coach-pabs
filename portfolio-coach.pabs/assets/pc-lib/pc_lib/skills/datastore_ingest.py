@@ -199,9 +199,12 @@ def run(args: SkillArgs) -> SkillResult:
             "--remote-snapshot <dir>` confirms a freshly downloaded remote snapshot. "
             "Do not self-attest persistence from this local working copy. "
             "Raw files staged from `inputs/` use `action: copy_from_input` so connectors "
-            "with server-side `copy_file` never re-upload inline text. Canonical tables "
-            "larger than `--max-file-bytes` are plain-CSV shards (data parts first, "
-            "`.parts.json` last)."
+            "with server-side `copy_file` never re-upload inline text. Default "
+            "`--max-file-bytes 0` writes each canonical table as one CSV; pass a "
+            "positive budget to shard. On inline-only connectors, generated files "
+            "larger than `inlineThresholdBytes` (default 5 KB) set "
+            "`needsUserAssistedUpload` and list `destFolderRelativePath` (the landing "
+            "subfolder, e.g. `data/canonical`) so the user can drop the file there."
         ),
         "section4_available_range": (
             f"Available activity range after rebuild: **{range_start}** → **{range_end}** "

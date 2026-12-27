@@ -56,8 +56,9 @@ CANONICAL_TABLES = (
     "ingestion_manifest.csv",
 )
 
-# Default shard budget for inline-text Drive connectors. 0 / None disables sharding.
-DEFAULT_MAX_FILE_BYTES = 40000
+# Default shard budget. 0 / None disables sharding so canonical tables are
+# single human-readable CSVs. Pass a positive --max-file-bytes to opt in.
+DEFAULT_MAX_FILE_BYTES = 0
 
 _PART_FILE_RE = re.compile(
     r"^(?P<stem>.+)\.g(?P<gen>[A-Za-z0-9]+)\.part-(?P<idx>\d+)\.csv$"

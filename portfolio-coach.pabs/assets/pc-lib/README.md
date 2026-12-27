@@ -39,5 +39,6 @@ Skills write under `{agentWorkspace}/<skill-id>/`. Pass the active ephemeral wor
 - `pc_lib.etrade_rebuild` — rebuild canonical CSV tables from all raw exports (including derived cash tables)
 - `pc_lib.derived_cash` — rebuild `cash_activity_daily.csv`, `cash_balance_estimated.csv`, and `income_events.csv`
 - `datastore-ingest` skill — orchestrates staging, rebuild, and validation for the ingest playbook
-- Canonical tables larger than `--max-file-bytes` (default 40000) are stored as LF-only shards plus `<stem>.parts.json`; `load_canonical` / `read_csv` reconstruct them
+- Canonical tables are single human-readable CSVs by default (`--max-file-bytes 0`). Pass `--max-file-bytes N` (`N > 0`) to store larger tables as LF-only shards plus `<stem>.parts.json`; `load_canonical` / `read_csv` reconstruct them
+- `TransferPlan.json` includes `destFolderRelativePath` (landing subfolder, e.g. `data/canonical`) and `needsUserAssistedUpload` for generated files over `inlineThresholdBytes` (default 5 KB)
 - `python -m pc_lib.cli verify-persistence --plan TransferPlan.json --remote-snapshot DIR` is the only path that may set `persistenceVerified=true`

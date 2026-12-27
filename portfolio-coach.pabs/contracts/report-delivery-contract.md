@@ -80,7 +80,27 @@ For every planned file (raw staged exports, all 10 canonical tables or their sha
 2. Reject missing files, 0-byte destinations, placeholder stubs (`placeholder` or unresolved `$(cat ...)`), and hash mismatches.
 3. Record `PersistenceVerification.csv` (`RelativePath,ExpectedBytes,RemoteBytes,ExpectedSha256,RemoteSha256,Match`).
 
-When raw files already exist in remote `inputs/`, use server-side `copy_file` (`action: copy_from_input`) instead of inline re-upload. Canonical CSVs larger than `--max-file-bytes 40000` are uploaded as LF-only parts first, `.parts.json` last.
+### Three-tier persistence
+
+Honor `TransferPlan.json` in this order. Do not mark `persistenceVerified=true` until `verify-persistence` passes against a freshly downloaded remote snapshot.
+
+1. **Raw exports already in remote `inputs/`.** Always use server-side `copy_file` (`action: copy_from_input`, `sourceRelativePath: inputs/<name>`). Never re-upload those bytes as inline text.
+
+2. **Small generated files** — every small canonical table and delivered `.md` report (typically under `inlineThresholdBytes`, default 5 KB) — **or all files** on platforms with a native local-file-path upload tool: upload directly to remote `{userDatastore}` at `destRelativePath`.
+
+3. **Large generated files on inline-only connectors** (no local-file-path upload parameter; cannot reliably transmit large files inline — e.g. Grok Web writing `positions_lot_level.csv` to Google Drive):
+   - **Pause before completing persistence** and ask the user to upload the file manually.
+   - **Communication directive (MUST follow):**
+     - One short, natural sentence explaining the limitation. Example: *My Google Drive connection can only write small files directly, so I need you to upload the full positions table.* No robotic jargon, no long apology.
+     - Give **both** links so the user never has to hunt or navigate:
+       1. A **direct download link or chat file attachment** for the generated file (e.g. `positions_lot_level.csv`).
+       2. The **exact Google Drive URL of the target landing subfolder** from `destFolderRelativePath` (e.g. `https://drive.google.com/drive/folders/<data_canonical_folder_id>` for `data/canonical/`). Do **not** send only the datastore root URL.
+     - Ask them to drop the file there and reply once it is uploaded.
+   - **Resume and verify:** after the user confirms, fresh-read the file from remote `{userDatastore}`, run `verify-persistence --plan TransferPlan.json --remote-snapshot <dir>`, and **only then** set `persistenceVerified=true` and continue to downstream playbooks (`datastore-inventory`, `portfolio-composition-review`, and others).
+
+Canonical CSVs are a **single human-readable file** by default (`--max-file-bytes 0`). Opt in to LF-only shards (data parts first, `.parts.json` last) only when `--max-file-bytes N` with `N > 0` is passed explicitly.
+
+Each planned file includes `destFolderRelativePath` (the landing subfolder, e.g. `data/canonical`) and `destFileName`. Generated files larger than `inlineThresholdBytes` also set `needsUserAssistedUpload: true`.
 
 Separate flags:
 

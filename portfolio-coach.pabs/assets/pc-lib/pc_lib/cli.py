@@ -26,7 +26,7 @@ class SkillArgs:
     input_dir: Path | None = None
     evaluation: bool = False
     auto_confirm: bool = False
-    max_file_bytes: int = 40000
+    max_file_bytes: int = 0
     remote_verified: bool = False
     transfer_plan: Path | None = None
     remote_snapshot: Path | None = None
@@ -88,8 +88,11 @@ def build_parser(skill_id: str) -> argparse.ArgumentParser:
     p.add_argument(
         "--max-file-bytes",
         type=int,
-        default=40000,
-        help="shard canonical CSVs larger than this many bytes (0 disables; datastore-ingest)",
+        default=0,
+        help=(
+            "shard canonical CSVs larger than this many bytes "
+            "(0 disables; default 0 writes a single human-readable CSV)"
+        ),
     )
     p.add_argument(
         "--remote-verified",

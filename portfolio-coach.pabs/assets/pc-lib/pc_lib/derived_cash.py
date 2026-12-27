@@ -392,7 +392,7 @@ def rebuild_derived_cash_tables(
     canon,
     history: list[dict[str, str]],
     cash_rows: list[dict[str, str]],
-    max_file_bytes: int | None = None,
+    max_file_bytes: int = 0,
 ) -> dict[str, int]:
     income_events = build_income_events(history)
     cash_activity_daily = build_cash_activity_daily(history)
