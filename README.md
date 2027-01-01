@@ -6,9 +6,9 @@ This tree is a read-only behavior folder that reviews and analyses an investment
 
 **PABS version:** 0.2 (work in progress), using JSON manifests.
 
-**Status:** The tables below are the **playbook catalog**. Playbook manifests and overlays align to this document as of pack `version` **4.1.0** (`portfolio-coach.pabs/pack.pabs.json`).
+**Status:** The tables below are the **playbook catalog**. Playbook manifests and overlays align to this document as of pack `version` **4.1.0** ([`portfolio-coach.pabs/manifest.json`](portfolio-coach.pabs/manifest.json)).
 
-Persona: [`portfolio-coach.pabs/manifest.json`](portfolio-coach.pabs/manifest.json). Pack catalog: [`portfolio-coach.pabs/pack.pabs.json`](portfolio-coach.pabs/pack.pabs.json).
+Persona manifest: [`portfolio-coach.pabs/manifest.json`](portfolio-coach.pabs/manifest.json).
 
 ### Conventions
 
@@ -99,7 +99,6 @@ portfolio-coach-pabs/
     AGENTS.md
     SOUL.md
     IDENTITY.md
-    pack.pabs.json
     skills/
     layer0-workflows/
     layer2-overlays/

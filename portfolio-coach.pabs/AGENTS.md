@@ -20,7 +20,7 @@ See `contracts/report-delivery-contract.md`.
 - `layer3-playbooks/` — member playbooks with JSON manifests
 - `contracts/` — datastore, report, and knowledge contracts
 - `assets/` — shared `pc-lib` helpers, theme rules, and reference data
-- `pack.pabs.json` — PABS pack catalog (playbooks, version, inputs)
+- `manifest.json` — persona manifest: identity, pack version, bindings, and a complete layer inventory
 
 ## How the layers relate
 
@@ -28,4 +28,4 @@ Playbooks in `layer3-playbooks/` declare workflows, skills, and overlays. Workfl
 
 ## User datastore
 
-This persona includes no portfolio data. Bind `{userDatastore}` to a user-provided writable directory outside this folder, as declared in `pack.pabs.json` (`inputs.userDatastore`, required) and laid out in `contracts/user-datastore-layout.md`. Place E*TRADE CSV exports in `{userDatastore}/inputs/` and run `datastore-ingest` to create a baseline. Optional `{agentWorkspace}` is ephemeral; the execution agent chooses and cleans it up when omitted.
+This persona includes no portfolio data. Bind `{userDatastore}` to a user-provided writable directory outside this folder, as declared in `manifest.json` (`inputs.userDatastore`, required) and laid out in `contracts/user-datastore-layout.md`. Place E*TRADE CSV exports in `{userDatastore}/inputs/` and run `datastore-ingest` to create a baseline. Optional `{agentWorkspace}` is ephemeral; the execution agent chooses and cleans it up when omitted.

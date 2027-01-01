@@ -21,16 +21,21 @@ def repo_root() -> Path:
     return pack
 
 
-@lru_cache(maxsize=1)
-def pack_version() -> str:
-    manifest = pack_root() / "pack.pabs.json"
+def load_manifest() -> dict:
+    """Load ``manifest.json`` from the persona root."""
+    manifest = pack_root() / "manifest.json"
     if not manifest.is_file():
-        return "unknown"
+        return {}
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return "unknown"
-    version = data.get("version")
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@lru_cache(maxsize=1)
+def pack_version() -> str:
+    version = load_manifest().get("version")
     return str(version) if version else "unknown"
 
 
