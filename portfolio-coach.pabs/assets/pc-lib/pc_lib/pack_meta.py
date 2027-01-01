@@ -1,4 +1,4 @@
-"""Persona version and git commit SHA for report metadata."""
+"""Pack version and git commit SHA for report metadata."""
 
 from __future__ import annotations
 
@@ -9,33 +9,28 @@ from pathlib import Path
 
 
 def pack_root() -> Path:
-    """``portfolio-coach.pabs/`` directory (persona root, not the git repo root)."""
+    """``portfolio-coach.pabs/`` directory (pack root, not the git repo root)."""
     return Path(__file__).resolve().parents[3]
 
 
 def repo_root() -> Path:
-    """Git checkout root when the persona lives inside a clone; otherwise persona root."""
+    """Git checkout root when the pack lives inside a clone; otherwise pack root."""
     pack = pack_root()
     if (pack.parent / ".git").exists():
         return pack.parent
     return pack
 
 
-def load_manifest() -> dict:
-    """Load ``manifest.json`` from the persona root."""
-    manifest = pack_root() / "manifest.json"
+@lru_cache(maxsize=1)
+def pack_version() -> str:
+    manifest = pack_root() / "pack.pabs.json"
     if not manifest.is_file():
-        return {}
+        return "unknown"
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-@lru_cache(maxsize=1)
-def pack_version() -> str:
-    version = load_manifest().get("version")
+        return "unknown"
+    version = data.get("version")
     return str(version) if version else "unknown"
 
 
@@ -79,7 +74,7 @@ def _sha_from_git_dir(root: Path) -> str:
 
 @lru_cache(maxsize=1)
 def pack_commit_sha() -> str:
-    """Return the persona checkout SHA, or ``unknown`` when unpacked without ``.git``."""
+    """Return the pack checkout SHA, or ``unknown`` when unpacked without ``.git``."""
     for root in (pack_root(), repo_root()):
         sha = _sha_from_git_dir(root)
         if sha:

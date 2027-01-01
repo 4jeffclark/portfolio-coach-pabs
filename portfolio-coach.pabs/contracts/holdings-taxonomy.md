@@ -1,12 +1,12 @@
 # Holdings taxonomy
 
-Canonical holdings classification contract for Warren portfolio analysis.
+Canonical holdings classification contract for PortfolioCoach portfolio analysis.
 
 For persistence rules across durable portfolio memory versus report-local artifacts, see [`persistent-knowledge-model.md`](persistent-knowledge-model.md).
 
 ## Purpose
 
-Warren supports multiple reporting modalities:
+PortfolioCoach supports multiple reporting modalities:
 
 - standards-based composition reporting
 - thematic composition reporting
@@ -26,7 +26,7 @@ Do not collapse instrument taxonomy, economic exposure, style, liquidity functio
 | L1 | `AssetSubclass` | More specific instrument slice | external / inferred |
 | L2 | `GICSSector` | Broad economic exposure | external / inferred |
 | L3 | `GICSIndustry` | Granular economic exposure | external / inferred |
-| L4 | `StyleBucket` | Equity style or regime role | Warren |
+| L4 | `StyleBucket` | Equity style or regime role | PortfolioCoach |
 | L5 | `LiquidityRole` | Portfolio cash-function role | user-confirmed |
 | L6 | `ThemeId` | Structural megatrend exposure | external namespace or user-defined |
 | L7 | `ThesisId` | Time-bound investment hypothesis | user-defined |
@@ -77,7 +77,7 @@ Required when `rollupLens` is `theme` or `thesis`. Durable targets under `{userD
 **Inference precedence** (when durable files are absent):
 
 1. `data/knowledge/themes/ThemeMapCurrent.csv` — user-confirmed assignments win (`MappingSource: knowledge`)
-2. Deterministic rules in `pc-lib` — holdings layer (subclass, GICS sector), `assets/theme-rules/`, position-weighted coverage
+2. Deterministic rules in `pc-lib` — holdings layer (subclass, GICS sector), pack `assets/theme-rules/`, position-weighted coverage
 3. `THEME_UNASSIGNED` — residual bucket; target < 40% period-end MV on first inference
 
 `theme-map-inference` emits `ThemeCoverage.csv` and `InferenceLog.csv` (workspace assembly) with rule provenance per symbol.

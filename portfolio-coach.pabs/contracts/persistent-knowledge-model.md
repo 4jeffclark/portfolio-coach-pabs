@@ -1,6 +1,6 @@
 # Persistent knowledge model
 
-Canonical persistence model for Warren beyond raw broker inputs and rebuildable canonical tables.
+Canonical persistence model for PortfolioCoach beyond raw broker inputs and rebuildable canonical tables.
 
 Defines what persists as reusable portfolio knowledge, what remains execution-local in report folders, and how report-generated data may be promoted into durable state.
 

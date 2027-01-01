@@ -1,6 +1,6 @@
 # Playbook index
 
-Member playbooks and overlays are defined in the [persona README](../README.md). This file lists manifest ids for quick reference.
+Member playbooks and overlays are defined in the [repository README](../README.md). This file lists manifest ids for quick reference.
 
 | Playbook | Report type |
 | --- | --- |

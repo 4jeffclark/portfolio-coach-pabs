@@ -1,4 +1,4 @@
-"""Load persona reference JSON assets."""
+"""Load pack reference JSON assets."""
 
 from __future__ import annotations
 

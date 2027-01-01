@@ -3,7 +3,7 @@
 Platform-neutral persistence: every planned file (staged raw exports, all 10
 canonical CSVs, and delivered ``.md`` reports) must be written to
 ``{userDatastore}`` using whatever write mechanism the host platform's
-storage integration supports. This persona does not prescribe inline-text
+storage integration supports. This pack does not prescribe inline-text
 thresholds, user-assisted uploads, or host-specific connectors.
 
 ``persistenceVerified`` is never self-attested from a local working copy.

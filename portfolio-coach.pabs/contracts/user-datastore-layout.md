@@ -1,4 +1,4 @@
-# User datastore layout
+# PortfolioCoach user datastore layout
 
 Bind `userDatastore` to a host directory. Use this structure beneath it:
 
@@ -77,7 +77,7 @@ Domains: `holdings/`, `themes/`, `theses/`, `policies/`, `market/`, `reports/`, 
 
 ## Fresh baseline
 
-This persona does not include a datastore. For a fresh baseline, create a new writable `{userDatastore}` outside this persona with the standard directories `data/raw/etrade/`, `data/canonical/`, `inputs/`, and `reports/`. Place the user's E*TRADE exports in `{userDatastore}/inputs/` and run `datastore-ingest` to create the initial canonical data. Do not copy an existing datastore into this persona.
+This pack does not include a datastore. For a fresh baseline, create a new writable `{userDatastore}` outside this pack with the standard directories `data/raw/etrade/`, `data/canonical/`, `inputs/`, and `reports/`. Place the user's E*TRADE exports in `{userDatastore}/inputs/` and run `datastore-ingest` to create the initial canonical data. Do not copy an existing datastore into this pack.
 
 ## Post-run verification
 

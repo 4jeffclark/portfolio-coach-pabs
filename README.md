@@ -1,26 +1,27 @@
-# Warren
+# PortfolioCoach PABS
 
-Warren is a **PABS persona** for portfolio coaching, published at [4jeffclark/portfolio-coach-pabs](https://github.com/4jeffclark/portfolio-coach-pabs). See [`portfolio-coach.pabs/manifest.json`](portfolio-coach.pabs/manifest.json), [`IDENTITY.md`](portfolio-coach.pabs/IDENTITY.md), [`SOUL.md`](portfolio-coach.pabs/SOUL.md), and [`AGENTS.md`](portfolio-coach.pabs/AGENTS.md).
+Published **PABS pack** for PortfolioCoach, distributed as a standalone repository at [4jeffclark/portfolio-coach-pabs](https://github.com/4jeffclark/portfolio-coach-pabs).
 
-This tree is a read-only behavior folder that reviews and analyses an investment portfolio. It is not financial advice. Six playbooks with composable overlays produce reports from a user-provided datastore.
+**PABS version:** 0.2 (work in progress), using JSON manifests.
 
-**Status:** The tables below are the **playbook catalog**. Playbook manifests and overlays align to this document as of persona `version` **4.1.0** ([`portfolio-coach.pabs/manifest.json`](portfolio-coach.pabs/manifest.json)).
+**Status:** The tables below are the **pack catalog**. Playbook manifests and overlays align to this document as of pack `version` **4.1.0** (`portfolio-coach.pabs/pack.pabs.json`).
 
 ### Conventions
 
 | Topic | Rule |
 | --- | --- |
-| **Playbook** | Kebab-case manifest `id` under `portfolio-coach.pabs/playbooks/<id>/` |
-| **Skill** | agentskills.io skill under `portfolio-coach.pabs/skills/<name>/SKILL.md` |
+| **Playbook** | Kebab-case manifest `id` under `layer3-playbooks/<id>/` |
 | **Report folder** | `{timestamp}-{PascalCasePlaybook}-{period}/` under `{userDatastore}/reports/` — contains one delivered file `{timestamp}-{PascalCasePlaybook}-{period}.md`; overlays extend the same report |
-| **Overlay** | Augmentation on a playbook run; `—` = core run only. Multiple overlays may compose on one run |
+| **Overlay** | Layer-2 augmentation; `—` = core run only. Multiple overlays may compose on one run |
 | **Knowledge domains** | Documentation grouping only — not in manifests or schema |
+
+Pack entry: [`portfolio-coach.pabs/pack.pabs.json`](portfolio-coach.pabs/pack.pabs.json).
 
 ### Quickstart (fresh baseline)
 
-This repository contains only the read-only Warren persona; it includes no portfolio data. Keep persistent data and reports in an external, user-provided writable `{userDatastore}`.
+This repository contains only the read-only behavior pack; it includes no portfolio data. Keep persistent data and reports in an external, user-provided writable `{userDatastore}`.
 
-1. Create a new, empty writable directory outside this persona and bind `userDatastore` to it. Create `data/raw/etrade/`, `data/canonical/`, `inputs/`, and `reports/` as described in the [user datastore layout](portfolio-coach.pabs/contracts/user-datastore-layout.md).
+1. Create a new, empty writable directory outside this pack and bind `userDatastore` to it. Create `data/raw/etrade/`, `data/canonical/`, `inputs/`, and `reports/` as described in the [user datastore layout](portfolio-coach.pabs/contracts/user-datastore-layout.md).
 2. Place your E*TRADE CSV exports in `{userDatastore}/inputs/` and run `datastore-ingest` to create a fresh baseline.
 3. Run `datastore-inventory` to check the ingested data.
 4. Run `portfolio-composition-review` (or another analytic playbook) for a period covered by the ingested position snapshots.
@@ -91,17 +92,6 @@ portfolio-coach-pabs/
   README.md
   LICENSE
   portfolio-coach.pabs/
-    manifest.json
-    AGENTS.md
-    SOUL.md
-    IDENTITY.md
-    README.md
-    workflows/
-    skills/
-    overlays/
-    playbooks/
-    contracts/
-    assets/
 ```
 
 ## PABS standard
@@ -113,7 +103,7 @@ The PABS standard is maintained in the public Portable Agent Commons repository.
 3. [Pre-run checklist v0.3](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/pre-run-checklist.md)
 4. [Post-run checklist v0.4](https://github.com/4jeffclark/portableagentcommons/blob/main/pabs/standard/post-run-checklist.md)
 
-Persistent data and reports belong under `{userDatastore}`, not in this persona tree. Product description and operating notes: [`portfolio-coach.pabs/README.md`](portfolio-coach.pabs/README.md).
+Persistent data and reports belong under `{userDatastore}`, not in this behavior tree.
 
 ## License
 
