@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PortfolioCoach skill: datastore-inventory. See SKILL.md."""
+"""Warren skill: datastore-inventory. See SKILL.md."""
 from __future__ import annotations
 
 import sys

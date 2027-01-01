@@ -1,8 +1,8 @@
 # Datastore Contract
 
-This document defines the persistent input data store for PortfolioCoach.
+This document defines the persistent input data store for Warren.
 
-PortfolioCoach is a prompt/spec/artifact factory. This contract is the source of truth for datastore behavior. The `datastore-ingest` skill provides executable staging and rebuild tooling; agents may also satisfy merge rules manually when needed.
+Warren is a prompt/spec/artifact factory. This contract is the source of truth for datastore behavior. The `datastore-ingest` skill provides executable staging and rebuild tooling; agents may also satisfy merge rules manually when needed.
 
 ## Purpose
 
@@ -542,7 +542,7 @@ When session attachments already sit in remote `{userDatastore}/inputs/`, hosts 
 
 Canonical CSVs are written as **one human-readable file** by default (`--max-file-bytes` default `0`, disabled). Pass `--max-file-bytes N` with `N > 0` to split tables larger than that budget on complete records into generation-tagged LF-only parts (`<stem>.g<generation>.part-001.csv`, …) plus `<stem>.parts.json`. When sharding, write data parts first and the `.parts.json` manifest **last**. Readers reconstruct the logical table from either `<stem>.csv` or the manifest + listed parts and fail closed on missing/corrupt shards. Empty tables must still be written with standard column headers and LF line endings.
 
-Every planned file in `TransferPlan.json` must be persisted to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. Planned-file fields are `destRelativePath`, `destFolderRelativePath`, `destFileName`, `bytes`, `sha256`, `action`, and `sourceRelativePath` when copying from `inputs/`. This pack does not prescribe inline-text workarounds or size-threshold heuristics. See [`report-delivery-contract.md`](report-delivery-contract.md).
+Every planned file in `TransferPlan.json` must be persisted to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. Planned-file fields are `destRelativePath`, `destFolderRelativePath`, `destFileName`, `bytes`, `sha256`, `action`, and `sourceRelativePath` when copying from `inputs/`. This persona does not prescribe inline-text workarounds or size-threshold heuristics. See [`report-delivery-contract.md`](report-delivery-contract.md).
 
 `localValidationPass` reflects local data, schema, and reconciliation checks. `persistenceVerified` reflects remote `verify-persistence` read-back and is never inferred by comparing a file to itself. Overall `validationPass = localValidationPass and persistenceVerified`. An unverified remote run never emits overall `validationPass=true`. `datastore-ingest` process exit is 0 when `localValidationPass=true` because persistence happens after local ingest finishes; the expected pre-upload state is `localValidationPass=true`, `persistenceVerified=false`, `validationPass=false` until `verify-persistence` passes.
 

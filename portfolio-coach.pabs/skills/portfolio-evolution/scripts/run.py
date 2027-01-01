@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PortfolioCoach skill: portfolio-evolution. See SKILL.md."""
+"""Warren skill: portfolio-evolution. See SKILL.md."""
 from __future__ import annotations
 
 import sys

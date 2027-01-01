@@ -1,6 +1,6 @@
 # Skills
 
-Layer 1 agentskills.io skills — all **shipped** with `pc-lib` scaffold scripts (`metadata.outputCompleteness: scaffold`).
+agentskills.io skills — all **shipped** with `pc-lib` scaffold scripts (`metadata.outputCompleteness: scaffold`).
 
 ## Data & interviews
 
@@ -33,7 +33,7 @@ Layer 1 agentskills.io skills — all **shipped** with `pc-lib` scaffold scripts
 | `thesis-registry-inference` | `rollupLens` thesis |
 | `thesis-registry-confirmation` | `rollupLens` thesis |
 
-Ordered runner: `python -m pc_lib.composition_runner` — see `layer3-playbooks/portfolio-composition-review/portfolio-composition-review.md`.
+Ordered runner: `python -m pc_lib.composition_runner` — see `playbooks/portfolio-composition-review/portfolio-composition-review.md`.
 
 ## Portfolio quantification
 

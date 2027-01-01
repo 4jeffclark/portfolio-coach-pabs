@@ -44,13 +44,13 @@
   },
   "requires": [
     {
-      "workflow": "../../layer0-workflows/datastore-merge-and-validate"
+      "workflow": "../../workflows/datastore-merge-and-validate"
     },
     {
-      "workflow": "../../layer0-workflows/structured-input-discovery"
+      "workflow": "../../workflows/structured-input-discovery"
     },
     {
-      "workflow": "../../layer0-workflows/period-scope-confirmation"
+      "workflow": "../../workflows/period-scope-confirmation"
     }
   ],
   "uses": [
@@ -70,7 +70,7 @@
   "overlays": [
     {
       "id": "symbol-trade-evaluation",
-      "path": "../../layer2-overlays/symbol-trade-evaluation.md",
+      "path": "../../overlays/symbol-trade-evaluation.md",
       "kind": "evaluation",
       "when": "evaluation == true"
     }

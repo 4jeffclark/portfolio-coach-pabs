@@ -1,4 +1,4 @@
-"""Canonical CSV hygiene: headers, LF endings, OriginalFileName, pack SHA."""
+"""Canonical CSV hygiene: headers, LF endings, OriginalFileName, persona SHA."""
 
 from __future__ import annotations
 

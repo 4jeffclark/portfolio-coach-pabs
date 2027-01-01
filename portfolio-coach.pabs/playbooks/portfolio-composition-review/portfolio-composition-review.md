@@ -23,7 +23,7 @@ are skipped only when `rollupLens` is `standards`).
 
 ### Runner invocation
 
-From the pack root (`portfolio-coach.pabs/`), with `assets/pc-lib` on `PYTHONPATH`:
+From the persona root (`portfolio-coach.pabs/`), with `assets/pc-lib` on `PYTHONPATH`:
 
 ```bash
 python -m pc_lib.composition_runner \

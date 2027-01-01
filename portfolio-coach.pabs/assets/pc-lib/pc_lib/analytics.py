@@ -1,4 +1,4 @@
-"""Shared analytics helpers for PortfolioCoach skills."""
+"""Shared analytics helpers for Warren skills."""
 
 from __future__ import annotations
 

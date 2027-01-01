@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PortfolioCoach skill: theme-map-inference. See SKILL.md."""
+"""Warren skill: theme-map-inference. See SKILL.md."""
 from __future__ import annotations
 
 import sys

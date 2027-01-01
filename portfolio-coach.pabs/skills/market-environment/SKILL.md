@@ -56,4 +56,4 @@ Skill returns `status: warn` when exposure quality is invalid or snapshot lag ex
 
 ## Used by
 
-See `layer3-playbooks/` manifests referencing this skill.
+See `playbooks/` manifests referencing this skill.

@@ -16,14 +16,31 @@ LAYER_KEYS = (
     "assets",
 )
 
-# Layer key -> (directory under persona root, "dir" or "file")
 LAYER_DISK = {
-    "workflows": ("layer0-workflows", "file"),
+    "workflows": ("workflows", "file"),
     "skills": ("skills", "dir"),
-    "overlays": ("layer2-overlays", "file"),
-    "playbooks": ("layer3-playbooks", "dir"),
+    "overlays": ("overlays", "file"),
+    "playbooks": ("playbooks", "dir"),
     "contracts": ("contracts", "file"),
     "assets": ("assets", "dir"),
+}
+
+RESERVED_ROOT_FILES = {
+    "manifest.json",
+    "AGENTS.md",
+    "SOUL.md",
+    "IDENTITY.md",
+    "MEMORY.md",
+    "README.md",
+}
+LAYER_ROOT_DIRS = set(LAYER_KEYS) | {"memory"}
+RETIRED_ROOT_NAMES = {
+    "pack.pabs.json",
+    "layer0-workflows",
+    "layer1-skills",
+    "layer2-overlays",
+    "layer3-playbooks",
+    "documentation",
 }
 
 
@@ -39,16 +56,15 @@ class ManifestInventoryTests(unittest.TestCase):
         self.root = pack_root()
         self.manifest = load_manifest()
 
-    def test_header_and_carried_pack_fields(self) -> None:
+    def test_header_and_optional_fields(self) -> None:
+        self.assertEqual(list(self.manifest)[:4], ["kind", "format_version", "name", "description"])
         self.assertEqual(self.manifest.get("kind"), "persona")
         self.assertEqual(self.manifest.get("format_version"), "0.0-draft")
         self.assertEqual(self.manifest.get("name"), "warren")
         self.assertTrue(self.manifest.get("description"))
-        self.assertEqual(self.manifest.get("pabsVersion"), "0.2")
-        self.assertEqual(self.manifest.get("packId"), "portfolio-coach")
-        self.assertEqual(self.manifest.get("packName"), "PortfolioCoach")
+        for dropped in ("pabsVersion", "packId", "packName", "packDescription"):
+            self.assertNotIn(dropped, self.manifest)
         self.assertEqual(self.manifest.get("version"), "4.1.0")
-        self.assertIn("six member playbooks", self.manifest.get("packDescription", ""))
         self.assertEqual(pack_version(), "4.1.0")
         self.assertEqual(self.manifest.get("license"), "Apache-2.0")
         self.assertEqual(self.manifest.get("compatibility"), {"agentSkills": ">=1.0"})
@@ -61,9 +77,17 @@ class ManifestInventoryTests(unittest.TestCase):
             "contracts/user-datastore-layout.md",
         )
 
-    def test_retired_pack_manifest_is_gone(self) -> None:
-        self.assertFalse((self.root / "pack.pabs.json").exists())
+    def test_persona_root_is_self_contained(self) -> None:
         self.assertTrue((self.root / "manifest.json").is_file())
+        for name in RETIRED_ROOT_NAMES:
+            self.assertFalse((self.root / name).exists(), name)
+        for item in self.root.iterdir():
+            if item.name.startswith("."):
+                continue
+            if item.is_file():
+                self.assertIn(item.name, RESERVED_ROOT_FILES, item.name)
+            elif item.is_dir():
+                self.assertIn(item.name, LAYER_ROOT_DIRS, item.name)
 
     def test_layer_lists_match_disk(self) -> None:
         for key in LAYER_KEYS:

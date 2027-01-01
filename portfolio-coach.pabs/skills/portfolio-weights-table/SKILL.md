@@ -37,4 +37,4 @@ TBD per legacy capability contract.
 
 ## Used by
 
-See `layer3-playbooks/` manifests referencing this skill.
+See `playbooks/` manifests referencing this skill.

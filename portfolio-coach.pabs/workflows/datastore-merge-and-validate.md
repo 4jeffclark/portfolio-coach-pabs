@@ -4,9 +4,9 @@
 
 `datastore-merge-and-validate`
 
-## Layer
+## Location
 
-0 — infrastructure
+`workflows/` — infrastructure prelude
 
 ## Workflow kind
 
@@ -27,7 +27,7 @@ Validate the bound datastore layout and report available date range for input di
 
 When the user supplies new exports, run `datastore-ingest` before analytic playbooks. Default `--max-file-bytes 0` writes single-file canonical CSVs. Pass `--max-file-bytes N` (`N > 0`) only to opt in to sharding.
 
-Persist every planned file in `TransferPlan.json` to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. See [`report-delivery-contract.md`](../contracts/report-delivery-contract.md). Host-specific upload limits belong in the platform layer, not this pack.
+Persist every planned file in `TransferPlan.json` to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. See [`report-delivery-contract.md`](../contracts/report-delivery-contract.md). Host-specific upload limits belong in the platform layer, not this persona.
 
 ## Post-write persistence verification
 

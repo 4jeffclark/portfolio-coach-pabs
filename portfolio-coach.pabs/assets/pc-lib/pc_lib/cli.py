@@ -1,4 +1,4 @@
-"""Common CLI for PortfolioCoach skill scripts."""
+"""Common CLI for Warren skill scripts."""
 
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ class SkillResult:
 
 
 def build_parser(skill_id: str) -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=f"PortfolioCoach skill: {skill_id}")
+    p = argparse.ArgumentParser(description=f"Warren skill: {skill_id}")
     p.add_argument("--datastore", required=True, type=Path, help="userDatastore root")
     p.add_argument("--workspace", required=True, type=Path, help="agentWorkspace output root")
     p.add_argument("--period-start", help="analysis period start YYYYMMDD")

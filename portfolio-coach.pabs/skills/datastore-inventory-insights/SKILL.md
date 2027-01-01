@@ -40,4 +40,4 @@ None.
 
 ## Used by
 
-- `layer3-playbooks/datastore-inventory` (evaluation overlay only)
+- `playbooks/datastore-inventory` (evaluation overlay only)

@@ -3,11 +3,7 @@
   "format_version": "0.0-draft",
   "name": "warren",
   "description": "Warren is a generic portfolio coaching assistant that helps review and analyse an investment portfolio.",
-  "pabsVersion": "0.2",
-  "packId": "portfolio-coach",
-  "packName": "PortfolioCoach",
   "version": "4.1.0",
-  "packDescription": "E*TRADE portfolio analysis pack — six member playbooks with composable overlays. Scaffold skills; agent-authored narrative per PABS. v4.1.0 adds position-aware theme inference from holdings catalogs, GICS seeds, and knowledge precedence.",
   "license": "Apache-2.0",
   "compatibility": {
     "agentSkills": ">=1.0"
@@ -28,15 +24,15 @@
   "workflows": [
     {
       "name": "datastore-merge-and-validate",
-      "location": "layer0-workflows/datastore-merge-and-validate.md"
+      "location": "workflows/datastore-merge-and-validate.md"
     },
     {
       "name": "period-scope-confirmation",
-      "location": "layer0-workflows/period-scope-confirmation.md"
+      "location": "workflows/period-scope-confirmation.md"
     },
     {
       "name": "structured-input-discovery",
-      "location": "layer0-workflows/structured-input-discovery.md"
+      "location": "workflows/structured-input-discovery.md"
     }
   ],
   "skills": [
@@ -164,62 +160,62 @@
   "overlays": [
     {
       "name": "datastore-inventory-evaluation",
-      "location": "layer2-overlays/datastore-inventory-evaluation.md"
+      "location": "overlays/datastore-inventory-evaluation.md"
     },
     {
       "name": "market-regime-evaluation",
-      "location": "layer2-overlays/market-regime-evaluation.md"
+      "location": "overlays/market-regime-evaluation.md"
     },
     {
       "name": "portfolio-composition-evaluation",
-      "location": "layer2-overlays/portfolio-composition-evaluation.md"
+      "location": "overlays/portfolio-composition-evaluation.md"
     },
     {
       "name": "rebalancing-review",
-      "location": "layer2-overlays/rebalancing-review.md"
+      "location": "overlays/rebalancing-review.md"
     },
     {
       "name": "risk-review",
-      "location": "layer2-overlays/risk-review.md"
+      "location": "overlays/risk-review.md"
     },
     {
       "name": "symbol-trade-evaluation",
-      "location": "layer2-overlays/symbol-trade-evaluation.md"
+      "location": "overlays/symbol-trade-evaluation.md"
     },
     {
       "name": "trading-activity-evaluation",
-      "location": "layer2-overlays/trading-activity-evaluation.md"
+      "location": "overlays/trading-activity-evaluation.md"
     }
   ],
   "playbooks": [
     {
       "name": "datastore-inventory",
-      "location": "layer3-playbooks/datastore-inventory",
+      "location": "playbooks/datastore-inventory",
       "description": "Inventory the bound user datastore for coverage, quality, and activity ranges."
     },
     {
       "name": "datastore-ingest",
-      "location": "layer3-playbooks/datastore-ingest",
+      "location": "playbooks/datastore-ingest",
       "description": "Ingest session exports, validate canonical state, and record merge outcomes."
     },
     {
       "name": "market-regime-review",
-      "location": "layer3-playbooks/market-regime-review",
+      "location": "playbooks/market-regime-review",
       "description": "Market regime analyst for a confirmed period and portfolio linkage (exposure + activity from market-environment). Menu presets — #4 full memo evaluation=false; #5 summary evaluation=false; #6 full evaluation=true. v1.3.0: skill metrics appendix, snapshot lag notice/warn thresholds, paired #4+#6 period alignment. See contracts/playbook-index.md."
     },
     {
       "name": "portfolio-composition-review",
-      "location": "layer3-playbooks/portfolio-composition-review",
+      "location": "playbooks/portfolio-composition-review",
       "description": "Portfolio composition and change review with configurable rollup lens."
     },
     {
       "name": "trading-activity-review",
-      "location": "layer3-playbooks/trading-activity-review",
+      "location": "playbooks/trading-activity-review",
       "description": "Trading activity debrief for a confirmed period."
     },
     {
       "name": "symbol-trade-review",
-      "location": "layer3-playbooks/symbol-trade-review",
+      "location": "playbooks/symbol-trade-review",
       "description": "Forensic symbol trade review with lifecycle, stale, or event focus."
     }
   ],
@@ -278,6 +274,10 @@
     }
   ],
   "assets": [
+    {
+      "name": "documentation",
+      "location": "assets/documentation"
+    },
     {
       "name": "pc-lib",
       "location": "assets/pc-lib"

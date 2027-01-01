@@ -35,13 +35,13 @@
   },
   "requires": [
     {
-      "workflow": "../../layer0-workflows/datastore-merge-and-validate"
+      "workflow": "../../workflows/datastore-merge-and-validate"
     },
     {
-      "workflow": "../../layer0-workflows/structured-input-discovery"
+      "workflow": "../../workflows/structured-input-discovery"
     },
     {
-      "workflow": "../../layer0-workflows/period-scope-confirmation"
+      "workflow": "../../workflows/period-scope-confirmation"
     }
   ],
   "uses": [
@@ -52,7 +52,7 @@
   "overlays": [
     {
       "id": "market-regime-evaluation",
-      "path": "../../layer2-overlays/market-regime-evaluation.md",
+      "path": "../../overlays/market-regime-evaluation.md",
       "kind": "evaluation",
       "when": "evaluation == true"
     }

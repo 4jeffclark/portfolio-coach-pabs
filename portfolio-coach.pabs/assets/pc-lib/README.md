@@ -1,4 +1,4 @@
-# PortfolioCoach Python library
+# Warren Python library
 
 Shared stdlib-only helpers for `skills/*/scripts/run.py`.
 

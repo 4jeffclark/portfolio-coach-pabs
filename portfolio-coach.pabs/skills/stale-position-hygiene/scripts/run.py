@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PortfolioCoach skill: stale-position-hygiene. See SKILL.md."""
+"""Warren skill: stale-position-hygiene. See SKILL.md."""
 from __future__ import annotations
 
 import sys

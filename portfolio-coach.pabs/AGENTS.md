@@ -14,17 +14,17 @@ See `contracts/report-delivery-contract.md`.
 
 ## Layout
 
+- `manifest.json` — persona identity, version, bindings, and a complete layer inventory
+- `workflows/` — shared pre-playbook workflows (merge/validate, input discovery, period scope)
 - `skills/` — agentskills.io skills (`SKILL.md` plus optional `scripts/` and `references/`)
-- `layer0-workflows/` — shared pre-playbook workflows (merge/validate, input discovery, period scope)
-- `layer2-overlays/` — composable evaluation and enrichment overlays
-- `layer3-playbooks/` — member playbooks with JSON manifests
+- `overlays/` — composable evaluation and enrichment overlays
+- `playbooks/` — member playbooks with JSON manifests
 - `contracts/` — datastore, report, and knowledge contracts
-- `assets/` — shared `pc-lib` helpers, theme rules, and reference data
-- `manifest.json` — persona manifest: identity, pack version, bindings, and a complete layer inventory
+- `assets/` — shared `pc-lib` helpers, theme rules, reference data, and documentation
 
 ## How the layers relate
 
-Playbooks in `layer3-playbooks/` declare workflows, skills, and overlays. Workflows in `layer0-workflows/` run first (datastore merge/validate, structured input discovery, period confirmation). Skills in `skills/` produce workspace CSVs and report fragments. Overlays in `layer2-overlays/` add evaluation or enrichment on the same delivered report. The catalog of user intents, playbooks, and overlays is in the repository README.
+Folder names match `manifest.json` keys. Composition order is not encoded in the names: **workflows run first**, then **skills**, then **playbooks** assemble a delivered report, and **overlays** extend that same report. Playbooks in `playbooks/` declare which workflows, skills, and overlays a run uses. The in-persona catalog of playbook ids and input presets is `contracts/playbook-index.md`.
 
 ## User datastore
 

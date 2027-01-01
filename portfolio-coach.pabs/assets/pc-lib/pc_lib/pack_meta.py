@@ -1,4 +1,4 @@
-"""Pack version and git commit SHA for report metadata."""
+"""Persona version and git commit SHA for report metadata."""
 
 from __future__ import annotations
 
@@ -9,12 +9,12 @@ from pathlib import Path
 
 
 def pack_root() -> Path:
-    """``portfolio-coach.pabs/`` directory (persona/pack root, not the git repo root)."""
+    """``portfolio-coach.pabs/`` directory (persona root, not the git repo root)."""
     return Path(__file__).resolve().parents[3]
 
 
 def repo_root() -> Path:
-    """Git checkout root when the pack lives inside a clone; otherwise pack root."""
+    """Git checkout root when the persona lives inside a clone; otherwise persona root."""
     pack = pack_root()
     if (pack.parent / ".git").exists():
         return pack.parent
@@ -79,7 +79,7 @@ def _sha_from_git_dir(root: Path) -> str:
 
 @lru_cache(maxsize=1)
 def pack_commit_sha() -> str:
-    """Return the pack checkout SHA, or ``unknown`` when unpacked without ``.git``."""
+    """Return the persona checkout SHA, or ``unknown`` when unpacked without ``.git``."""
     for root in (pack_root(), repo_root()):
         sha = _sha_from_git_dir(root)
         if sha:

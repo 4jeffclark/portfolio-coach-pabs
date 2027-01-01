@@ -32,7 +32,7 @@ python scripts/run.py --datastore $env:USER_DATASTORE --workspace $env:AGENT_WOR
 
 ## References
 
-- Evaluation overlays under `layer2-overlays/*-evaluation.md`
+- Evaluation overlays under `overlays/*-evaluation.md`
 
 ## Outputs
 

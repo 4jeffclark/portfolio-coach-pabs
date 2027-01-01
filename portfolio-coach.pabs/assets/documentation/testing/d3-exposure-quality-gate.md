@@ -1,6 +1,6 @@
 # D3 exposure quality gate — test fixture
 
-Exercise pack-specific post-run check **D3** ([`../../contracts/post-run-checks.md`](../../contracts/post-run-checks.md)) and `market-regime-review` exposure data-quality gate when `exposureNumericSymbolCount > 0`.
+Exercise persona-specific post-run check **D3** ([`../../../contracts/post-run-checks.md`](../../../contracts/post-run-checks.md)) and `market-regime-review` exposure data-quality gate when `exposureNumericSymbolCount > 0`.
 
 ## Expected behavior
 
@@ -67,4 +67,4 @@ exposureNumericSymbolCount: 0
 exposureQualityValid: true
 ```
 
-See harness `Dev/fixtures/d3-exposure-quality/` for the lot-detail pass-path snippet.
+A lot-detail pass-path snippet may live in an external host harness; it is not part of this persona.

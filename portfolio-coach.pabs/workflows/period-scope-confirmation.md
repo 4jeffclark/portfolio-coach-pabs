@@ -4,9 +4,9 @@
 
 `period-scope-confirmation`
 
-## Layer
+## Location
 
-0 — infrastructure
+`workflows/` — infrastructure prelude
 
 ## Workflow kind
 

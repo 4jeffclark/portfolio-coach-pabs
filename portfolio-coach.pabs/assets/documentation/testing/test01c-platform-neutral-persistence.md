@@ -1,6 +1,6 @@
 # test01c — platform-neutral persistence (synthetic)
 
-Exercise the pack-level persistence contract after the Grok Web / inline-connector workaround was removed from this PABS pack.
+Exercise the persona-level persistence contract after the Grok Web / inline-connector workaround was removed from this PABS persona.
 
 ## Expected flags
 
@@ -15,7 +15,7 @@ An unverified remote run must never emit overall `validationPass=true`.
 
 Every planned file has `destRelativePath`, `destFolderRelativePath`, `destFileName`, `bytes`, `sha256`, `action`, and `sourceRelativePath` when copying from `inputs/`. There is no `needsUserAssistedUpload` field and no `inlineThresholdBytes` / 5 KB heuristic.
 
-Persist planned files with the host platform storage integration. Host-specific upload UX belongs in `AGENTS.grokweb.md`, not this pack.
+Persist planned files with the host platform storage integration. Host-specific upload UX belongs in the host platform layer, not this persona.
 
 ## Automated coverage
 

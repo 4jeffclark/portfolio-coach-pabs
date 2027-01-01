@@ -1,1 +1,1 @@
-See the parent skill SKILL.md and pack contracts as applicable.
+See the parent skill SKILL.md and persona contracts as applicable.

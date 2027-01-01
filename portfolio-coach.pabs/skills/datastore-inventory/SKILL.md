@@ -56,4 +56,4 @@ Assembly-only under `{agentWorkspace}` (embed tables in delivered report):
 
 ## Used by
 
-- `layer3-playbooks/datastore-inventory`
+- `playbooks/datastore-inventory`

@@ -39,4 +39,4 @@ When no holdings export exists on/before `analysisPeriodStart`, start MV uses th
 
 ## Used by
 
-See `layer3-playbooks/` manifests referencing this skill.
+See `playbooks/` manifests referencing this skill.

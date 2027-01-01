@@ -1,6 +1,6 @@
 # Report delivery contract
 
-Cross-playbook rules for PortfolioCoach run output. Playbook-specific output contracts reference this file and add section minimums.
+Cross-playbook rules for Warren run output. Playbook-specific output contracts reference this file and add section minimums.
 
 ## Delivered artifact
 
@@ -82,7 +82,7 @@ For every planned file (raw staged exports, all 10 canonical tables or their sha
 
 ### Platform-neutral persistence
 
-Every planned file in `TransferPlan.json` (staged raw exports, all 10 canonical CSVs, and delivered `.md` reports) **must** be persisted to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. This pack does not prescribe inline-text workarounds, size thresholds, or host-specific upload UX.
+Every planned file in `TransferPlan.json` (staged raw exports, all 10 canonical CSVs, and delivered `.md` reports) **must** be persisted to `{userDatastore}` using whatever write mechanism the host platform's storage integration supports. This persona does not prescribe inline-text workarounds, size thresholds, or host-specific upload UX.
 
 Honor `TransferPlan.json` fields: `destRelativePath`, `destFolderRelativePath`, `destFileName`, `bytes`, `sha256`, `action`, and `sourceRelativePath` when copying from `inputs/`. Raw exports already in remote `inputs/` use `action: copy_from_input` when the host can copy server-side.
 

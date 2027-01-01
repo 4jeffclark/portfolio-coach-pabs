@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PortfolioCoach skill: event-trade-context. See SKILL.md."""
+"""Warren skill: event-trade-context. See SKILL.md."""
 from __future__ import annotations
 
 import sys
