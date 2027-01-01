@@ -55,16 +55,16 @@
   ],
   "uses": [
     {
-      "skill": "../../layer1-skills/symbol-trading-analysis"
+      "skill": "../../skills/symbol-trading-analysis"
     },
     {
-      "skill": "../../layer1-skills/stale-position-hygiene"
+      "skill": "../../skills/stale-position-hygiene"
     },
     {
-      "skill": "../../layer1-skills/event-trade-context"
+      "skill": "../../skills/event-trade-context"
     },
     {
-      "skill": "../../layer1-skills/market-environment"
+      "skill": "../../skills/market-environment"
     }
   ],
   "overlays": [

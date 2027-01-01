@@ -70,49 +70,49 @@
   ],
   "uses": [
     {
-      "skill": "../../layer1-skills/holdings-standards-map"
+      "skill": "../../skills/holdings-standards-map"
     },
     {
-      "skill": "../../layer1-skills/holdings-map-confirmation"
+      "skill": "../../skills/holdings-map-confirmation"
     },
     {
-      "skill": "../../layer1-skills/theme-map-inference"
+      "skill": "../../skills/theme-map-inference"
     },
     {
-      "skill": "../../layer1-skills/theme-map-confirmation"
+      "skill": "../../skills/theme-map-confirmation"
     },
     {
-      "skill": "../../layer1-skills/thesis-registry-inference"
+      "skill": "../../skills/thesis-registry-inference"
     },
     {
-      "skill": "../../layer1-skills/thesis-registry-confirmation"
+      "skill": "../../skills/thesis-registry-confirmation"
     },
     {
-      "skill": "../../layer1-skills/portfolio-holdings-state"
+      "skill": "../../skills/portfolio-holdings-state"
     },
     {
-      "skill": "../../layer1-skills/period-weight-reconstruction"
+      "skill": "../../skills/period-weight-reconstruction"
     },
     {
-      "skill": "../../layer1-skills/portfolio-weights-table"
+      "skill": "../../skills/portfolio-weights-table"
     },
     {
-      "skill": "../../layer1-skills/thesis-health"
+      "skill": "../../skills/thesis-health"
     },
     {
-      "skill": "../../layer1-skills/portfolio-period-flows"
+      "skill": "../../skills/portfolio-period-flows"
     },
     {
-      "skill": "../../layer1-skills/portfolio-evolution"
+      "skill": "../../skills/portfolio-evolution"
     },
     {
-      "skill": "../../layer1-skills/portfolio-liquidity-analysis"
+      "skill": "../../skills/portfolio-liquidity-analysis"
     },
     {
-      "skill": "../../layer1-skills/portfolio-concentration-resilience"
+      "skill": "../../skills/portfolio-concentration-resilience"
     },
     {
-      "skill": "../../layer1-skills/market-environment"
+      "skill": "../../skills/market-environment"
     }
   ],
   "overlays": [

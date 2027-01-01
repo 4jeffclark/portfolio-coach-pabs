@@ -46,4 +46,4 @@ Coaching **must not**:
 
 ## Used skills
 
-- `layer1-skills/exit-interview`
+- `skills/exit-interview`

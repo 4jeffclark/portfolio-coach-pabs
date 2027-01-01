@@ -23,5 +23,5 @@ When `evaluation: true` on `datastore-inventory`:
 
 ## Used skills
 
-- `layer1-skills/datastore-inventory-insights`
-- `layer1-skills/exit-interview`
+- `skills/datastore-inventory-insights`
+- `skills/exit-interview`

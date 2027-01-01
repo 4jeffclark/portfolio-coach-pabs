@@ -23,5 +23,5 @@ When `evaluation == true` on `portfolio-composition-review`:
 
 ## Used skills
 
-- `layer1-skills/evaluation-entry-interview`
-- `layer1-skills/exit-interview`
+- `skills/evaluation-entry-interview`
+- `skills/exit-interview`

@@ -1,6 +1,6 @@
 # PortfolioCoach Python library
 
-Shared stdlib-only helpers for `layer1-skills/*/scripts/run.py`.
+Shared stdlib-only helpers for `skills/*/scripts/run.py`.
 
 Skill scripts resolve this path:
 
@@ -8,7 +8,7 @@ Skill scripts resolve this path:
 ../../assets/pc-lib
 ```
 
-(relative to `portfolio-coach.pabs/` instance root)
+(relative to each skill's `scripts/` directory under `portfolio-coach.pabs/skills/<name>/`)
 
 ## Layout resolution
 

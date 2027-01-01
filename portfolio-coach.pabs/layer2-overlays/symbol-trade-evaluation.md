@@ -19,5 +19,5 @@ When `evaluation == true` on `symbol-trade-review`:
 
 ## Used skills
 
-- `layer1-skills/evaluation-entry-interview`
-- `layer1-skills/exit-interview`
+- `skills/evaluation-entry-interview`
+- `skills/exit-interview`

@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def pack_root() -> Path:
-    """``portfolio-coach.pabs/`` directory (pack root, not the git repo root)."""
+    """``portfolio-coach.pabs/`` directory (persona/pack root, not the git repo root)."""
     return Path(__file__).resolve().parents[3]
 
 

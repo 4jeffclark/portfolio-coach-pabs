@@ -46,7 +46,7 @@
   ],
   "uses": [
     {
-      "skill": "../../layer1-skills/market-environment"
+      "skill": "../../skills/market-environment"
     }
   ],
   "overlays": [

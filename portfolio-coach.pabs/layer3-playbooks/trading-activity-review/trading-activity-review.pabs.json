@@ -37,10 +37,10 @@
   ],
   "uses": [
     {
-      "skill": "../../layer1-skills/trading-activity-analysis"
+      "skill": "../../skills/trading-activity-analysis"
     },
     {
-      "skill": "../../layer1-skills/market-environment"
+      "skill": "../../skills/market-environment"
     }
   ],
   "overlays": [
