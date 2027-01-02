@@ -65,7 +65,7 @@ class ManifestInventoryTests(unittest.TestCase):
             ["kind", "format_version", "name", "description", "lineage"],
         )
         self.assertEqual(self.manifest.get("kind"), "persona")
-        self.assertEqual(self.manifest.get("format_version"), "0.0-draft")
+        self.assertEqual(self.manifest.get("format_version"), "0.1.0")
         self.assertEqual(self.manifest.get("name"), "portfoliocoach")
         self.assertTrue(self.manifest.get("description"))
         self.assertIn("lineage", self.manifest)
