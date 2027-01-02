@@ -60,12 +60,16 @@ class ManifestInventoryTests(unittest.TestCase):
         self.manifest = load_manifest()
 
     def test_header_and_optional_fields(self) -> None:
-        self.assertEqual(list(self.manifest)[:4], ["kind", "format_version", "name", "description"])
+        self.assertEqual(
+            list(self.manifest)[:5],
+            ["kind", "format_version", "name", "description", "lineage"],
+        )
         self.assertEqual(self.manifest.get("kind"), "persona")
         self.assertEqual(self.manifest.get("format_version"), "0.0-draft")
         self.assertEqual(self.manifest.get("name"), "portfoliocoach")
         self.assertTrue(self.manifest.get("description"))
-        self.assertIsNone(self.manifest.get("lineage"))
+        self.assertIn("lineage", self.manifest)
+        self.assertIsNone(self.manifest["lineage"])
         for dropped in ("pabsVersion", "packId", "packName", "packDescription"):
             self.assertNotIn(dropped, self.manifest)
         self.assertEqual(self.manifest.get("version"), "4.1.0")
@@ -82,7 +86,8 @@ class ManifestInventoryTests(unittest.TestCase):
         )
 
     def test_persona_root_is_self_contained(self) -> None:
-        self.assertTrue((self.root / "manifest.json").is_file())
+        for name in ("manifest.json", "AGENTS.md", "SOUL.md", "IDENTITY.md"):
+            self.assertTrue((self.root / name).is_file(), name)
         for name in RETIRED_ROOT_NAMES:
             self.assertFalse((self.root / name).exists(), name)
         for item in self.root.iterdir():
@@ -112,6 +117,11 @@ class ManifestInventoryTests(unittest.TestCase):
                 if "description" in item:
                     self.assertIsInstance(item["description"], str)
                     self.assertTrue(item["description"])
+                if key == "skills":
+                    self.assertTrue(
+                        (path / "SKILL.md").is_file(),
+                        f"missing SKILL.md in {item['location']}",
+                    )
 
     def test_skills_and_playbooks_carry_source_descriptions(self) -> None:
         for item in self.manifest["skills"]:
