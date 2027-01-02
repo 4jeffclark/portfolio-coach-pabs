@@ -1,6 +1,6 @@
 # portfolio-coach.pabs
 
-This folder is a PABS persona: PortfolioCoach, a portfolio coaching assistant. When published as this GitHub repository, the repository root is the persona root.
+This folder is a PABS persona: PortfolioCoach, a portfolio coaching assistant. This GitHub repository is [4jeffclark/portfolio-coach.pabs](https://github.com/4jeffclark/portfolio-coach.pabs). The repository root is the persona root.
 
 This PABS persona follows the [Portable Agent Commons](https://github.com/4jeffclark/portableagentcommons) authoring spec.
 

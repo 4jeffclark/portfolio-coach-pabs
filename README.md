@@ -1,8 +1,9 @@
 # PortfolioCoach
 
 This GitHub repository is the original
-PortfolioCoach PABS persona. The repo
-root is the persona (`kind` persona,
+PortfolioCoach PABS persona:
+https://github.com/4jeffclark/portfolio-coach.pabs
+The repo root is the persona (`kind` persona,
 `name` portfoliocoach, `lineage` null).
 
 PortfolioCoach is a PABS persona for portfolio coaching. It reviews and analyses an investment portfolio from E*TRADE exports: six member playbooks with composable overlays. Scaffold skills; agent-authored narrative per PABS. v4.1.0 adds position-aware theme inference from holdings catalogs, GICS seeds, and knowledge precedence.
